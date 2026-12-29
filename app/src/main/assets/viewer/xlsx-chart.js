@@ -28,6 +28,22 @@ var VW_CHART_NAMES = {
   stockChart: "股價圖", ofPieChart: "子母圓餅圖"
 };
 
+/*
+ * Bounds on what a chart part may ask the page to hold and draw. A chart
+ * part is file content, not trusted input: a cache point's idx was once
+ * used straight as an array index, so idx="99999999" asked for an array
+ * (and a gap-filling loop) of that size. Anything past these bounds is
+ * not drawn at all; the sheet shows the box that says the chart was too
+ * large to draw safely, where the chart would have been. The idx and
+ * per-run bounds match Sheet.chartRef's 10,000-cell reference bound.
+ */
+var VW_CHART_MAX_IDX = 10000;
+var VW_CHART_MAX_PT = 10000;
+var VW_CHART_MAX_TOTAL_PT = 50000;
+var VW_CHART_MAX_SER = 100;
+var VW_CHART_MAX_PLOTS = 10;
+var VW_CHART_MAX_SVG = 20000;
+
 /* Office's accent colours, for a series that names none of its own */
 var VW_CHART_PALETTE = ["4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5",
   "70AD47", "264478", "9E480E", "636363", "997300", "255E91", "43682B"];
@@ -74,7 +90,7 @@ function vwChartLineColour(spPr, theme) {
  * wrote, if any, and the reference, for the cells to answer where there is
  * no cache. Numbers stay numbers, text stays text, a gap is null.
  */
-function vwChartRun(xml, numeric) {
+function vwChartRun(xml, numeric, budget) {
   if (!xml) return null;
   var lit = vwXmlFirst(xml, numeric ? "numLit" : "strLit") || vwXmlFirst(xml, "numLit") ||
     vwXmlFirst(xml, "strLit");
@@ -83,24 +99,40 @@ function vwChartRun(xml, numeric) {
   var body = lit ? lit[1] : cache ? cache[1] : null;
   var values = null;
   if (body !== null) {
+    var pts = vwXmlAll(body, "pt");
+    if (budget) {
+      budget.pt += pts.length;
+      if (pts.length > VW_CHART_MAX_PT || budget.pt > VW_CHART_MAX_TOTAL_PT) {
+        budget.oversized = true;
+      }
+    }
     values = [];
-    vwXmlAll(body, "pt").forEach(function (pt) {
-      var v = vwXmlFirst(pt[1], "v");
-      var at = +vwXmlAttr(pt[0], "idx") || 0;
-      var text = v ? vwXmlUnescape(v[1]) : "";
-      values[at] = numeric ? (text === "" ? null : +text) : text;
-    });
-    for (var i = 0; i < values.length; i++) if (values[i] === undefined) values[i] = null;
+    if (!budget || !budget.oversized) {
+      pts.forEach(function (pt, order) {
+        var raw = vwXmlAttr(pt[0], "idx");
+        var at = raw === null ? order : (/^\d{1,6}$/.test(raw) ? +raw : NaN);
+        if (!(at >= 0 && at <= VW_CHART_MAX_IDX)) {
+          // An idx outside the bound is not an index into anything: the
+          // chart is too large to draw safely, and no array is sized by it
+          if (budget) budget.oversized = true;
+          return;
+        }
+        var v = vwXmlFirst(pt[1], "v");
+        var text = v ? vwXmlUnescape(v[1]) : "";
+        values[at] = numeric ? (text === "" ? null : +text) : text;
+      });
+      for (var i = 0; i < values.length; i++) if (values[i] === undefined) values[i] = null;
+    }
   }
   return { values: values, ref: ref ? vwXmlUnescape(ref[1]) : null };
 }
 
 /* A series name or title: literal text, a cached reference, or a reference */
-function vwChartText(xml) {
+function vwChartText(xml, budget) {
   if (!xml) return null;
   var rich = vwXmlFirst(xml, "rich");
   if (rich) return { text: vwDrawnText(rich[1]), ref: null };
-  var run = vwChartRun(xml, false);
+  var run = vwChartRun(xml, false, budget);
   if (run && run.values && run.values.length) return { text: String(run.values[0]), ref: null };
   var v = vwXmlFirst(xml, "v");
   if (v) return { text: vwXmlUnescape(v[1]), ref: null };
@@ -108,13 +140,13 @@ function vwChartText(xml) {
 }
 
 /* One series of a chart */
-function vwChartSeries(ser, theme, scatter) {
+function vwChartSeries(ser, theme, scatter, budget) {
   var tx = vwXmlFirst(ser, "tx");
   var spPr = vwXmlFirst(ser, "spPr");
   var marker = vwXmlFirst(ser, "marker");
   var symbol = marker ? vwXmlFirst(marker[1], "symbol") : null;
   var out = {
-    name: tx ? vwChartText(tx[1]) : null,
+    name: tx ? vwChartText(tx[1], budget) : null,
     cats: null, vals: null, xs: null,
     fill: vwChartFill(spPr && spPr[1], theme),
     line: vwChartLineColour(spPr && spPr[1], theme),
@@ -122,21 +154,33 @@ function vwChartSeries(ser, theme, scatter) {
     markerFill: marker ? vwChartFill(marker[1], theme) : null,
     points: {}
   };
-  vwXmlAll(ser, "dPt").forEach(function (dPt) {
+  var dPts = vwXmlAll(ser, "dPt");
+  if (budget) {
+    budget.pt += dPts.length;
+    if (dPts.length > VW_CHART_MAX_PT || budget.pt > VW_CHART_MAX_TOTAL_PT) {
+      budget.oversized = true;
+    }
+  }
+  if (!budget || !budget.oversized) dPts.forEach(function (dPt) {
     var idx = vwXmlFirst(dPt[1], "idx");
-    var at = idx ? +vwXmlAttr(idx[0], "val") : NaN;
+    var raw = idx ? vwXmlAttr(idx[0], "val") : null;
+    var at = raw !== null && /^\d{1,6}$/.test(raw) ? +raw : NaN;
+    if (!(at >= 0 && at <= VW_CHART_MAX_IDX)) {
+      if (budget) budget.oversized = true;
+      return;
+    }
     var own = vwXmlFirst(dPt[1], "spPr");
     var colour = vwChartFill(own && own[1], theme);
-    if (isFinite(at) && colour) out.points[at] = colour;
+    if (colour) out.points[at] = colour;
   });
   if (scatter) {
     var xVal = vwXmlFirst(ser, "xVal"), yVal = vwXmlFirst(ser, "yVal");
-    out.xs = xVal ? vwChartRun(xVal[1], true) : null;
-    out.vals = yVal ? vwChartRun(yVal[1], true) : null;
+    out.xs = xVal ? vwChartRun(xVal[1], true, budget) : null;
+    out.vals = yVal ? vwChartRun(yVal[1], true, budget) : null;
   } else {
     var cat = vwXmlFirst(ser, "cat"), val = vwXmlFirst(ser, "val");
-    out.cats = cat ? vwChartRun(cat[1], false) : null;
-    out.vals = val ? vwChartRun(val[1], true) : null;
+    out.cats = cat ? vwChartRun(cat[1], false, budget) : null;
+    out.vals = val ? vwChartRun(val[1], true, budget) : null;
   }
   return out;
 }
@@ -161,12 +205,15 @@ function vwParseChart(xml, theme) {
   var plot = vwXmlFirst(body, "plotArea");
   if (!plot) return null;
   var head = body.split(/<(?:[\w.-]+:)?plotArea[\s>]/)[0];
+  var budget = { pt: 0, oversized: false };
   var titleEl = vwXmlFirst(head, "title");
   var model = {
-    title: titleEl ? vwChartText(titleEl[1]) : null,
+    title: titleEl ? vwChartText(titleEl[1], budget) : null,
     plots: [], legend: null, valMin: null, valMax: null,
-    catTitle: null, valTitle: null, labels: null, unsupported: null
+    catTitle: null, valTitle: null, labels: null, unsupported: null,
+    oversized: false
   };
+  var plotCount = 0, serCount = 0;
   var legend = vwXmlFirst(body, "legend");
   if (legend) {
     var pos = vwXmlFirst(legend[1], "legendPos");
@@ -174,6 +221,9 @@ function vwParseChart(xml, theme) {
   }
   Object.keys(VW_CHART_NAMES).forEach(function (tag) {
     vwXmlAll(plot[1], tag).forEach(function (found) {
+      plotCount++;
+      if (plotCount > VW_CHART_MAX_PLOTS) budget.oversized = true;
+      if (budget.oversized) return;
       var kind = VW_CHART_TYPES[tag];
       if (!kind) {
         if (!model.unsupported) model.unsupported = VW_CHART_NAMES[tag];
@@ -201,17 +251,23 @@ function vwParseChart(xml, theme) {
           ser: vwChartLabelFlag(dLbls[1], "showSerName"),
           percent: vwChartLabelFlag(dLbls[1], "showPercent")
         } : null,
-        series: vwXmlAll(inner, "ser").map(function (ser) {
-          return vwChartSeries(ser[1], theme, kind === "scatter");
+        series: vwXmlAll(inner, "ser").filter(function () {
+          serCount++;
+          if (serCount > VW_CHART_MAX_SER) budget.oversized = true;
+          return serCount <= VW_CHART_MAX_SER;
+        }).map(function (ser) {
+          return vwChartSeries(ser[1], theme, kind === "scatter", budget);
         })
       });
     });
   });
   ["catAx", "valAx"].forEach(function (tag) {
-    vwXmlAll(plot[1], tag).forEach(function (ax) {
+    var axes = vwXmlAll(plot[1], tag);
+    if (axes.length > VW_CHART_MAX_PLOTS) budget.oversized = true;
+    axes.slice(0, VW_CHART_MAX_PLOTS).forEach(function (ax) {
       var axTitle = vwXmlFirst(ax[1], "title");
       if (axTitle) {
-        var text = vwChartText(axTitle[1]);
+        var text = vwChartText(axTitle[1], budget);
         if (tag === "catAx" && !model.catTitle) model.catTitle = text;
         if (tag === "valAx" && !model.valTitle) model.valTitle = text;
       }
@@ -225,7 +281,8 @@ function vwParseChart(xml, theme) {
       }
     });
   });
-  if (!model.plots.length) return model.unsupported ? model : null;
+  model.oversized = budget.oversized;
+  if (!model.plots.length) return model.unsupported || model.oversized ? model : null;
   // A pie, doughnut or scatter stands alone; bars and lines may share a plot
   var alone = model.plots.filter(function (p) {
     return p.kind === "pie" || p.kind === "doughnut" || p.kind === "scatter";
@@ -234,10 +291,39 @@ function vwParseChart(xml, theme) {
   return model;
 }
 
-/* Whether a parsed chart is one Gander draws */
+/*
+ * About how many SVG elements drawing [model] would make: a bar, slice,
+ * marker or label apiece, the category labels, the legend, the axes.
+ * Counted before anything is drawn, from the resolved values where they
+ * are there and the caches where they are not.
+ */
+function vwChartSvgEstimate(model) {
+  var total = 64, cats = 0;
+  model.plots.forEach(function (plot) {
+    plot.series.forEach(function (ser) {
+      var values = ser.values || (ser.vals && ser.vals.values) || [];
+      var catValues = ser.catValues || (ser.cats && ser.cats.values) || [];
+      cats = Math.max(cats, values.length, catValues.length);
+      var each = 1;
+      if (plot.labels && (plot.labels.val || plot.labels.cat ||
+          plot.labels.percent || plot.labels.ser)) each += 2;
+      if (plot.kind === "line" && ser.marker && ser.marker !== "none") each += 1;
+      total += values.length * each + 4;
+    });
+  });
+  return total + cats * 3;
+}
+
+/* Whether a parsed chart is one Gander draws, within the bounds above */
 function vwChartDrawable(model) {
-  return !!(model && model.plots && model.plots.length &&
-    model.plots.some(function (p) { return p.series.length; }));
+  if (!model || !model.plots || !model.plots.length ||
+      !model.plots.some(function (p) { return p.series.length; })) return false;
+  if (model.oversized) return false;
+  if (vwChartSvgEstimate(model) > VW_CHART_MAX_SVG) {
+    model.oversized = true;
+    return false;
+  }
+  return true;
 }
 
 /*
@@ -266,14 +352,22 @@ function vwChartResolve(model, resolve) {
   model.titleText = text(model.title);
   model.catTitleText = text(model.catTitle);
   model.valTitleText = text(model.valTitle);
-  var number = 0;
+  var number = 0, held = 0;
   model.plots.forEach(function (plot) {
     plot.series.forEach(function (ser) {
       number++;
       ser.nameText = text(ser.name) || ("系列 " + number);
+      if (model.oversized) {
+        ser.catValues = [];
+        ser.values = [];
+        ser.xValues = [];
+        return;
+      }
       ser.catValues = run(ser.cats, false);
       ser.values = run(ser.vals, true);
       ser.xValues = run(ser.xs, true);
+      held += ser.catValues.length + ser.values.length + ser.xValues.length;
+      if (held > VW_CHART_MAX_TOTAL_PT) model.oversized = true;
     });
   });
   return model;

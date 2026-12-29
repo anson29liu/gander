@@ -1173,11 +1173,14 @@ Sheet.prototype.artBlock = function () {
       el = document.createElement("div");
       el.className = "vw-art-text";
       el.textContent = item.title;
-    } else if (item.kind === "chart" && typeof vwChartDrawable === "function" &&
-        vwChartDrawable(item.chart)) {
-      el = vwChartElement(
-        vwChartResolve(item.chart, function (ref) { return self.chartRef(ref); }),
-        width, down.height);
+    } else if (item.kind === "chart" && item.chart &&
+        typeof vwChartDrawable === "function") {
+      // Resolved first, so the bounds on what may be drawn are judged on
+      // the values that would be drawn, references included
+      var chart = vwChartResolve(item.chart,
+        function (ref) { return self.chartRef(ref); });
+      el = vwChartDrawable(chart) ? vwChartElement(chart, width, down.height) :
+        vwArtMissing(item);
     } else {
       el = vwArtMissing(item);
     }
@@ -1242,7 +1245,9 @@ function vwArtMissing(item) {
   var why = document.createElement("span");
   if (item.kind === "chart") {
     var type = item.chart && item.chart.unsupported;
-    why.textContent = type ? "此圖表類型（" + type + "）尚不支援繪製" :
+    why.textContent = item.chart && item.chart.oversized ?
+      "圖表資料量過大，為安全起見不繪製" :
+      type ? "此圖表類型（" + type + "）尚不支援繪製" :
       "此圖表尚不支援繪製";
   } else {
     why.textContent = "A picture in a format Gander can't show";

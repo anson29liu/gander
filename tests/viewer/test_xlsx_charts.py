@@ -116,3 +116,78 @@ def test_a_chart_is_readable_at_night(viewer, page):
     ink = page.evaluate(
         "() => getComputedStyle(document.querySelector('.vw-chart-title')).fill")
     assert ground != ink
+
+
+def charts_with(chart1):
+    """charts.xlsx with its first chart part rewritten by [chart1]."""
+    import io
+    import zipfile
+    from pathlib import Path
+
+    source = Path(__file__).parent.parent / "fixtures" / "files" / "charts.xlsx"
+    out = io.BytesIO()
+    with zipfile.ZipFile(source) as z, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as w:
+        for name in z.namelist():
+            blob = z.read(name)
+            if name == "xl/charts/chart1.xml":
+                blob = chart1(blob.decode()).encode()
+            w.writestr(name, blob)
+    return out.getvalue()
+
+
+def opened_made(viewer, page, made, blob, sheet):
+    viewer("xlsx.html", made("charts-hostile.xlsx", blob))
+    wait_for_sheet(page)
+    wait_until_done(page)
+    tab(page, sheet)
+    page.wait_for_function(
+        "() => document.querySelector('#grid .vw-art svg.vw-chart, #grid .vw-art-missing')")
+    return page.evaluate("""() => {
+      const box = document.querySelector('#grid .vw-art-missing');
+      return {
+        svg: !!document.querySelector('#grid .vw-art svg.vw-chart'),
+        box: box && box.textContent,
+        tabs: document.querySelectorAll('#tabs button').length,
+      };
+    }""")
+
+
+def test_a_cache_point_with_a_huge_idx_is_a_box_not_an_array(viewer, page, made):
+    # idx is file content: 99999999 must not size an array or a loop
+    blob = charts_with(lambda xml: xml.replace(
+        '<pt idx="3"><v>180</v></pt>', '<pt idx="99999999"><v>180</v></pt>'))
+    shown = opened_made(viewer, page, made, blob, "直條圖")
+    assert shown["svg"] is False
+    assert "資料量過大" in shown["box"] and "為安全起見不繪製" in shown["box"]
+    assert shown["tabs"] > 1  # the page is alive, not hung or crashed
+    # A normal chart in the same workbook still draws
+    tab(page, "折線圖")
+    page.wait_for_function(
+        "() => document.querySelector('#grid .vw-art svg.vw-chart')")
+    assert page.evaluate(CHART)["lines"] == 2
+
+
+def test_a_cache_with_too_many_points_is_a_box(viewer, page, made):
+    import re
+
+    def flood(xml):
+        pts = "".join(f'<pt idx="{i % 100}"><v>{i}</v></pt>' for i in range(10002))
+        return re.sub(r"(<numCache>.*?<ptCount val=\")\d+(\"/>).*?(</numCache>)",
+                      lambda m: m.group(1) + "10002" + m.group(2) + pts + m.group(3),
+                      xml, count=1, flags=re.S)
+
+    shown = opened_made(viewer, page, made, charts_with(flood), "直條圖")
+    assert shown["svg"] is False
+    assert "資料量過大" in shown["box"]
+
+
+def test_a_chart_with_too_many_series_is_a_box(viewer, page, made):
+    import re
+
+    def flood(xml):
+        ser = re.search(r"<ser>.*?</ser>", xml, flags=re.S).group(0)
+        return xml.replace(ser, ser * 150, 1)
+
+    shown = opened_made(viewer, page, made, charts_with(flood), "直條圖")
+    assert shown["svg"] is False
+    assert "資料量過大" in shown["box"]
