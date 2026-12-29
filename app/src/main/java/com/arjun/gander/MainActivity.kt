@@ -1,21 +1,22 @@
 package com.arjun.gander
 
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.provider.Settings as AndroidSettings
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -23,9 +24,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
-import androidx.lifecycle.Lifecycle
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
@@ -48,10 +49,7 @@ class MainActivity : AppCompatActivity() {
      * and "nothing has ever been opened" both produce no rows and only the second one
      * replaces the screen.
      */
-    private data class Screen(val rows: List<Row>, val welcome: Boolean = false) {
-        /** Whether any row is a photo that can be picked to delete. */
-        val canPick get() = rows.any { it is Row.Item && it.pickKey != null }
-    }
+    private data class Screen(val rows: List<Row>, val welcome: Boolean = false)
 
     private data class Crumb(val treeUri: Uri, val docId: String, val label: String)
 
@@ -89,28 +87,6 @@ class MainActivity : AppCompatActivity() {
 
     /** The rows' URIs, which are what hides them, and what removing them does. */
     private class Pending(val uris: Set<String>, val commit: () -> Unit)
-
-    /**
-     * The photos, videos and audio picked to delete together in the folder on screen, by address,
-     * and null while a tap on a row opens it. Picking starts by holding one's row, or from Select
-     * files in the menu, and then a tap picks one or lets it go. Android's one prompt covers them
-     * all, where deleting in the viewer brings it up for each photo. Issue #75.
-     */
-    private var picked: MutableSet<String>? = null
-
-    /** The folder whose rows were last found to hold photos that can be picked, which is where Select photos is offered. */
-    private var pickableIn: Crumb? = null
-
-    /** Android's prompt to move photos to its trash. See PhotoTrash.kt. */
-    private val bin = TrashPrompt(this, object : TrashPrompt.Worker {
-        override fun <T> offMain(then: (T) -> Unit, ask: (Context) -> T) {
-            val app = applicationContext
-            loader.execute {
-                val answer = ask(app)
-                main.post { if (!isDestroyed) then(answer) }
-            }
-        }
-    }, ::trashed) { busy -> progress.visibility = if (busy) View.VISIBLE else View.GONE }
 
     /**
      * Where the rows are built.
@@ -156,9 +132,7 @@ class MainActivity : AppCompatActivity() {
 
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
-            // Out of picking photos first, which leaves the reader in the folder, then out of
-            // a search, which leaves the whole folder
-            if (picked != null) return stopPicking()
+            // Out of a search first, which leaves the whole folder
             if (query != null) {
                 closeSearch()
                 return render(reread = false)
@@ -200,24 +174,11 @@ class MainActivity : AppCompatActivity() {
         // every folder change, but never touches the menu, so inflating once here
         // survives all of it.
         toolbar.inflateMenu(R.menu.main_menu)
-        // Set once, like the inflate: the installer cannot change while this process
-        // lives, because any reinstall or update kills the process first. The item reads
-        // Switch to Google Play unless Play installed this copy, so only Play's own copy
-        // is asked to rate.
-        if (installedFromPlay()) toolbar.menu.findItem(R.id.action_play).setTitle(R.string.rate_app)
         toolbar.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 R.id.action_search -> { openSearch(); true }
                 R.id.action_sort -> { showSortDialog(); true }
                 R.id.action_filter -> { showFilterDialog(); true }
-                R.id.action_select -> { pick(emptySet()); true }
-                R.id.action_delete -> { askToTrash(); true }
-                R.id.action_delete_for_good -> {
-                    Settings.setDeleteForGood(this, !Settings.deleteForGood(this))
-                    drawBar()
-                    true
-                }
-                R.id.action_play -> { openPlayListing(); true }
                 R.id.action_share_app -> { shareGander(); true }
                 R.id.action_about -> { showAbout(); true }
                 else -> false
@@ -227,20 +188,11 @@ class MainActivity : AppCompatActivity() {
         list = findViewById(R.id.list)
         list.layoutManager = rowGrid(this, adapter)
         list.adapter = adapter
-        adapter.onPick = { key, held ->
-            val picking = picked
-            if (picking == null) {
-                if (held) pick(setOf(key))
-            } else {
-                if (!picking.remove(key)) picking += key
-                adapter.pick(picking)
-                drawBar()
-            }
-        }
         ItemTouchHelper(SwipeToRemove(this, adapter)).attachToRecyclerView(list)
 
-        // Built once here rather than on every render: the nine kinds Gander opens do not
-        // change while it is running, and the block itself is shown or hidden, not rebuilt.
+        // Built once here rather than on every render: the three kinds Gander Office
+        // opens do not change while it is running, and the block itself is shown or
+        // hidden, not rebuilt.
         welcome = findViewById(R.id.welcome)
         fillFormatGrid(findViewById(R.id.formatGrid))
 
@@ -248,7 +200,8 @@ class MainActivity : AppCompatActivity() {
         // are the same action seen in two states of the screen, and the outlined button is
         // what the "+ Add a folder" row does once there is a list to put it in.
         fab = findViewById(R.id.openFab)
-        val openFile = View.OnClickListener { openDocument.launch(arrayOf("*/*")) }
+        // Only the Office types are offered to the picker: this fork opens nothing else.
+        val openFile = View.OnClickListener { openDocument.launch(OFFICE_MIME_TYPES) }
         fab.setOnClickListener(openFile)
         findViewById<View>(R.id.openFileButton).setOnClickListener(openFile)
         findViewById<View>(R.id.addFolderButton).setOnClickListener { openTree.launch(null) }
@@ -260,9 +213,6 @@ class MainActivity : AppCompatActivity() {
             query = saved
             searchInput.setText(saved)
         }
-        picked = savedInstanceState?.getStringArrayList(STATE_PICKED)?.let(::LinkedHashSet)
-        adapter.pick(picked)
-        bin.restore(savedInstanceState)
         onBackPressedDispatcher.addCallback(this, backCallback)
     }
 
@@ -288,8 +238,6 @@ class MainActivity : AppCompatActivity() {
         outState.putStringArrayList(STATE_LABELS, ArrayList(stack.map { it.label }))
         outState.putStringArrayList(STATE_ACTIVE_FILTERS, ArrayList(activeFilters))
         query?.let { outState.putString(STATE_QUERY, it) }
-        picked?.let { outState.putStringArrayList(STATE_PICKED, ArrayList(it)) }
-        bin.save(outState)
     }
 
     private fun restoreFilters(state: Bundle?) {
@@ -354,9 +302,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * The app's only About surface. Carries the version, who made it, and the permission list
-     * read back out of Android, plus the way in to the page of every file type Gander opens and
-     * to the licence text the bundled libraries require to travel with the binary.
+     * The app's only About surface. Carries the version, the fork's origin and original
+     * author, the permission list read back out of Android, the manual update check (the
+     * one network use in the app), and the file-types and licence texts.
      */
     private fun showAbout() {
         val view = layoutInflater.inflate(R.layout.dialog_about, null)
@@ -375,14 +323,8 @@ class MainActivity : AppCompatActivity() {
             permissions == null ->
                 view.findViewById<View>(R.id.aboutPermissionsCard).visibility = View.GONE
             permissions.isEmpty() -> field.setText(R.string.about_permissions_none)
-            // Never expected: assembleRelease fails before a build can get here.
-            // Shown rather than swallowed, because a broken promise is the thing
-            // a reader of this dialog most needs to know.
-            else -> {
-                field.text = permissions.joinToString("\n")
-                field.setTextColor(
-                    MaterialColors.getColor(field, androidx.appcompat.R.attr.colorError)
-                )
+            else -> field.text = permissions.joinToString("\n") {
+                it.removePrefix("android.permission.")
             }
         }
 
@@ -398,13 +340,157 @@ class MainActivity : AppCompatActivity() {
             .show()
 
         view.findViewById<View>(R.id.aboutFileTypes).setOnClickListener {
-            dialog.dismiss()
-            openBundledPage(FILE_TYPES_ASSET, R.string.file_types_file_name, R.string.file_types_failed)
+            showBundledText(FILE_TYPES_ASSET, R.string.file_types_file_name, R.string.file_types_failed)
         }
         view.findViewById<View>(R.id.aboutLicences).setOnClickListener {
-            dialog.dismiss()
-            openBundledPage(LICENCES_ASSET, R.string.licences_file_name, R.string.licences_failed)
+            showBundledText(LICENCES_ASSET, R.string.licences_file_name, R.string.licences_failed)
         }
+        val status = view.findViewById<TextView>(R.id.aboutUpdateStatus)
+        val checkRow = view.findViewById<View>(R.id.aboutCheckUpdate)
+        checkRow.setOnClickListener { checkForUpdate(version, status, checkRow) }
+        // Kept so the update flow can tell whether About is still on screen.
+        aboutDialog = dialog
+    }
+
+    private var aboutDialog: AlertDialog? = null
+
+    /**
+     * The manual update check: the only network use in Gander Office, and only ever
+     * from this button. One attempt, no retry; every failure is shown in words.
+     * A newer release is offered first, and only a yes downloads it; the download
+     * must match its published SHA-256 before the system installer sees it.
+     */
+    private fun checkForUpdate(current: String, status: TextView, row: View) {
+        if (current.isEmpty()) {
+            showUpdateError("讀不到目前版本，已停止檢查更新。")
+            return
+        }
+        row.isEnabled = false
+        status.visibility = View.VISIBLE
+        status.setText(R.string.update_checking)
+        Thread {
+            val outcome = runCatching { UpdateCheck.fetchLatest(current) }
+            main.post {
+                row.isEnabled = true
+                if (isDestroyed) return@post
+                outcome.fold(
+                    onSuccess = { release ->
+                        when {
+                            runCatching { UpdateCheck.isNewer(release.version, current) }
+                                .getOrElse {
+                                    status.text = it.message
+                                    showUpdateError(it.message ?: "版本比對失敗。")
+                                    return@fold
+                                } -> offerUpdate(current, release, status, row)
+                            else -> status.text =
+                                getString(R.string.update_latest, current)
+                        }
+                    },
+                    onFailure = { e ->
+                        val message = e.message ?: "檢查更新失敗。"
+                        status.text = message
+                        showUpdateError(message)
+                    },
+                )
+            }
+        }.start()
+    }
+
+    private fun offerUpdate(
+        current: String,
+        release: UpdateCheck.Release,
+        status: TextView,
+        row: View,
+    ) {
+        val notes = release.notes.ifEmpty { getString(R.string.update_no_notes) }
+            .take(MAX_UPDATE_NOTES_CHARS)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.update_available_title, release.version))
+            .setMessage(
+                getString(
+                    R.string.update_available_message, current, release.version, notes
+                )
+            )
+            .setPositiveButton(R.string.update_download_install) { _, _ ->
+                downloadAndInstall(current, release, status, row)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun downloadAndInstall(
+        current: String,
+        release: UpdateCheck.Release,
+        status: TextView,
+        row: View,
+    ) {
+        row.isEnabled = false
+        status.visibility = View.VISIBLE
+        status.setText(R.string.update_downloading)
+        val dir = File(cacheDir, "updates")
+        Thread {
+            val outcome = runCatching {
+                UpdateCheck.downloadVerified(release, dir, current)
+            }
+            main.post {
+                row.isEnabled = true
+                if (isDestroyed) return@post
+                outcome.fold(
+                    onSuccess = { apk -> installUpdate(apk, status) },
+                    onFailure = { e ->
+                        val message = e.message ?: "下載更新失敗。"
+                        status.text = message
+                        showUpdateError(message)
+                    },
+                )
+            }
+        }.start()
+    }
+
+    /**
+     * Hands a SHA-256-verified APK to the system installer. Without the install
+     * permission Android would refuse silently from the reader's side, so that
+     * case is explained and the way to the setting offered instead.
+     */
+    private fun installUpdate(apk: File, status: TextView) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.update_install_permission_title)
+                .setMessage(R.string.update_install_permission_message)
+                .setPositiveButton(R.string.update_open_settings) { _, _ ->
+                    runCatching {
+                        startActivity(
+                            Intent(
+                                AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                "package:$packageName".toUri()
+                            )
+                        )
+                    }.onFailure { showUpdateError(getString(R.string.update_no_installer)) }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            val message = getString(R.string.update_no_installer)
+            status.text = message
+            showUpdateError(message)
+        }
+    }
+
+    private fun showUpdateError(message: String) {
+        if (isDestroyed) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.update_failed_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.about_close, null)
+            .show()
     }
 
     /**
@@ -426,70 +512,41 @@ class MainActivity : AppCompatActivity() {
     }.getOrNull()
 
     /**
-     * Shows a Markdown page that ships in the APK, the licences or the file types, in Gander's own
-     * viewer. The asset is copied into the cache and handed over as a plain path, so the bundled
-     * Markdown renderer draws it and there is no second document surface to keep alive.
-     *
-     * Copied on every open rather than once: the cache outlives an app update,
-     * and an update is exactly when the text changes. The viewer only records
-     * content:// URIs in Recents, so this cannot turn up there.
+     * Shows a text page that ships in the APK, the licences or the file types, as
+     * plain scrolling text. Upstream drew these with its Markdown viewer; that
+     * format is not in this fork, and two pages of plain text need no renderer.
+     * The text is set as text, never parsed, so nothing in it can act.
      */
-    private fun openBundledPage(asset: String, @StringRes name: Int, @StringRes failed: Int) {
-        val file = File(ViewerActivity.shareableDir(this), getString(name))
-        val opened = runCatching {
-            assets.open(asset).use { input ->
-                file.outputStream().use { input.copyTo(it) }
-            }
-            startActivity(
-                Intent()
-                    .setClassName(this, ViewerActivity.INTERNAL_VIEWER)
-                    .putExtra(ViewerActivity.EXTRA_PATH, file.absolutePath)
-            )
-        }.isSuccess
-        if (!opened) Toast.makeText(this, failed, Toast.LENGTH_SHORT).show()
+    private fun showBundledText(asset: String, @StringRes name: Int, @StringRes failed: Int) {
+        val text = runCatching {
+            assets.open(asset).bufferedReader().use { it.readText() }
+        }.getOrNull()
+        if (text == null) {
+            Toast.makeText(this, failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pad = (24 * resources.displayMetrics.density).toInt()
+        val body = TextView(this).apply {
+            this.text = text
+            setPadding(pad, pad / 2, pad, pad / 2)
+            setTextIsSelectable(true)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(name)
+            .setView(ScrollView(this).apply { addView(body) })
+            .setPositiveButton(R.string.about_close, null)
+            .show()
     }
 
     /**
-     * Hands a URL to whichever browser the user has. Gander never fetches
-     * anything itself, and without the INTERNET permission it could not.
+     * Hands a URL to whichever browser the user has. Fetching is the manual
+     * update check's alone; a link tapped here goes to the browser, not a fetch.
      */
     private fun openUrl(url: String) {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
             .onFailure { Toast.makeText(this, R.string.no_browser, Toast.LENGTH_SHORT).show() }
     }
 
-    /**
-     * Whether Google Play is this install's installer of record, the only case where Rate
-     * can go anywhere: Play takes ratings from nobody else, so a copy from GitHub or
-     * F-Droid is offered Switch to Google Play in that place instead. Asking about our own
-     * package needs no permission and no <queries> entry.
-     */
-    private fun installedFromPlay(): Boolean = runCatching {
-        val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            packageManager.getInstallSourceInfo(packageName).installingPackageName
-        } else {
-            @Suppress("DEPRECATION")
-            packageManager.getInstallerPackageName(packageName)
-        }
-        installer == PLAY_STORE
-    }.getOrDefault(false)
-
-    /**
-     * Gander's listing, sent to the Play Store app by name so another store that also
-     * answers market:// links cannot catch it, and to the browser if Play will not take it.
-     */
-    private fun openPlayListing() {
-        val market = Intent(Intent.ACTION_VIEW, "market://details?id=$packageName".toUri())
-            .setPackage(PLAY_STORE)
-        runCatching { startActivity(market) }
-            .onFailure { openUrl(getString(R.string.url_play_listing, packageName)) }
-    }
-
-    /**
-     * A line and a link through the system share sheet, as the viewer shares a file.
-     * Gander leaves itself out of the sheet: it accepts shared text, and opening its own
-     * link as a document helps nobody.
-     */
     private fun shareGander() {
         val send = Intent(Intent.ACTION_SEND)
             .setType("text/plain")
@@ -547,71 +604,34 @@ class MainActivity : AppCompatActivity() {
                 adapter.submit(screen.rows)
                 // A search narrows from the top of the list, where its first match is
                 if (fromTop) list.scrollToPosition(0)
-                pickableIn = here.takeIf { screen.canPick }
-                // A photo picked and since gone from the folder is picked no longer, and with
-                // no photo left to pick there is nothing to go on picking
-                picked?.retainAll(adapter.pickable)
-                if (pickableIn == null) picked = null
-                adapter.pick(picked)
-                // Open a file stands down while photos are picked, when a tap on it would leave them
-                if (screen.welcome || picked != null) fab.hide() else fab.show()
+                if (screen.welcome) fab.hide() else fab.show()
                 drawBar()
             }
         }
     }
 
-    /**
-     * The title bar for where the reader is: the wordmark at home, a folder's name inside one,
-     * and while photos are picked, how many, with a cross that ends the picking and the bin
-     * that deletes them.
-     */
+    /** The title bar for where the reader is: the wordmark at home, a folder's name inside one. */
     private fun drawBar() {
         val here = stack.lastOrNull()
-        val picking = picked
         // At the root the wordmark is the title, centred; inside a folder the title is the
         // folder's name, where Android puts it, beside the back arrow. A mark is an identity
         // and a folder name is a location, so these are two kinds of content sharing a slot
         // rather than one element that moves.
-        toolbar.title = when {
-            picking == null -> here?.label.orEmpty()
-            picking.isEmpty() -> getString(selectWord())
-            else -> resources.getQuantityString(R.plurals.photos_selected, picking.size, picking.size)
-        }
+        toolbar.title = here?.label.orEmpty()
         lockup.visibility = if (here == null) View.VISIBLE else View.GONE
         toolbar.navigationIcon =
             if (here == null) null
             else androidx.appcompat.content.res.AppCompatResources.getDrawable(
-                this, if (picking != null) R.drawable.ic_close else R.drawable.ic_back
+                this, R.drawable.ic_back
             )
-        toolbar.navigationContentDescription =
-            getString(if (picking != null) R.string.stop_selecting else R.string.back)
+        toolbar.navigationContentDescription = getString(R.string.back)
 
         val inFolder = here != null
-        // The search bar stays up while photos are picked, so the reader can see what narrowed
-        // the rows, but it cannot be changed then: a picked photo the new name hid would either
-        // be deleted unseen or quietly unpicked. Its close button keeps its room, so the box
-        // doesn't stretch to the edge as picking starts.
         searchBar.visibility = if (inFolder && query != null) View.VISIBLE else View.GONE
-        searchInput.isEnabled = picking == null
-        searchClose.visibility = if (picking == null) View.VISIBLE else View.INVISIBLE
-        toolbar.menu.findItem(R.id.action_search)?.isVisible = inFolder && picking == null && query == null
-        toolbar.menu.findItem(R.id.action_sort)?.isVisible = inFolder && picking == null
-        toolbar.menu.findItem(R.id.action_filter)?.isVisible = inFolder && picking == null
-        toolbar.menu.findItem(R.id.action_select)?.apply {
-            isVisible = inFolder && picking == null && pickableIn == here
-            setTitle(selectWord())
-        }
-        toolbar.menu.findItem(R.id.action_delete_for_good)?.apply {
-            isVisible = inFolder && pickableIn == here
-            isChecked = Settings.deleteForGood(this@MainActivity)
-        }
-        toolbar.menu.findItem(R.id.action_delete)?.apply {
-            isVisible = picking != null
-            // It has nothing to ask about until a photo is picked
-            isEnabled = !picking.isNullOrEmpty()
-            showDelete(this@MainActivity)
-        }
-        toolbar.menu.findItem(R.id.action_play)?.isVisible = !inFolder
+        searchClose.visibility = View.VISIBLE
+        toolbar.menu.findItem(R.id.action_search)?.isVisible = inFolder && query == null
+        toolbar.menu.findItem(R.id.action_sort)?.isVisible = inFolder
+        toolbar.menu.findItem(R.id.action_filter)?.isVisible = inFolder
         toolbar.menu.findItem(R.id.action_share_app)?.isVisible = !inFolder
         toolbar.menu.findItem(R.id.action_about)?.isVisible = !inFolder
 
@@ -624,46 +644,6 @@ class MainActivity : AppCompatActivity() {
             null
         }
         toolbar.subtitle = if (filterSummary != null) getString(R.string.filter_subtitle, filterSummary) else null
-    }
-
-    /** Select photos where only photos can be picked here, and Select files where videos or audio can too. */
-    private fun selectWord(): Int =
-        if (allPictures(adapter.pickable.map { it.toUri() })) R.string.select_photos else R.string.select_files
-
-    /** Starts picking photos to delete together, with [start] picked. */
-    private fun pick(start: Set<String>) {
-        hideKeyboard()
-        picked = LinkedHashSet(start)
-        adapter.pick(picked)
-        fab.hide()
-        drawBar()
-    }
-
-    private fun stopPicking() {
-        picked = null
-        adapter.pick(null)
-        fab.show()
-        drawBar()
-    }
-
-    /** Asks Android to move the photos picked to its trash, which it does after a yes in its own prompt. */
-    private fun askToTrash() {
-        val photos = picked?.toList().orEmpty()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        bin.ask(photos.map { it.toUri() }) {
-            // Left, or with other photos picked, while the prompt was got ready
-            !isFinishing && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && picked?.toList() == photos
-        }
-    }
-
-    /** After a yes in Android's prompt, the photos that left the folder leave the list, and the picking is over. */
-    private fun trashed(gone: List<Uri>, stayed: List<Uri>, forGood: Boolean) {
-        val word = trashWord(this, gone.size, stayed.size, allPictures(gone + stayed), forGood)
-        Toast.makeText(this, word, Toast.LENGTH_SHORT).show()
-        if (gone.isEmpty()) return
-        picked = null
-        adapter.pick(null)
-        render()
     }
 
     /**
@@ -753,9 +733,7 @@ class MainActivity : AppCompatActivity() {
             ) {
                 val uris = entries.map { it.uri }.toSet()
                 removeLater(uris) {
-                    val gone = Recents.removeAll(this, uris)
-                    // A folder's list still shows its files' thumbnails
-                    gone.filter { Recents.folderOf(it.toUri()) == null }.forEach { Thumbs.evict(this, it) }
+                    Recents.removeAll(this, uris)
                 }
             }
         }
@@ -788,7 +766,8 @@ class MainActivity : AppCompatActivity() {
         // tree's alone, where a file's goes on to name the file.
         val hiddenFolder = hidden.singleOrNull()?.toUri()?.takeIf { it.pathSegments.size == 2 }?.let(Recents::folderOf)
         val shownRecents = recents.filter {
-            it.uri !in hidden && (hiddenFolder == null || Recents.folderOf(it.uri.toUri()) != hiddenFolder)
+            it.uri !in hidden && (hiddenFolder == null || Recents.folderOf(it.uri.toUri()) != hiddenFolder) &&
+                FileKind.detect(it.name.substringAfterLast('.', "").lowercase(), null) != FileKind.UNSUPPORTED
         }
         val shownRoots = roots.filter { (perm, _) -> perm.uri.toString() !in hidden }
 
@@ -803,9 +782,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             shownRecents.forEach { r ->
                 val (badge, color) = badgeFor(r.name, null)
-                val ext = r.name.substringAfterLast('.', "").lowercase()
                 val uri = r.uri.toUri()
-                val kind = FileKind.detect(ext, null)
                 rows += Row.Item(
                     badge, color, r.name,
                     DateUtils.getRelativeTimeSpanString(r.time).toString(),
@@ -823,12 +800,9 @@ class MainActivity : AppCompatActivity() {
                         ) {
                             removeLater(setOf(r.uri)) {
                                 Recents.remove(this, r.uri)
-                                // The folder's list still shows its thumbnail
-                                if (!inFolder) Thumbs.evict(this, r.uri)
                             }
                         }
-                    },
-                    thumb = if (Thumbs.supported(kind, ext)) Row.Thumb(uri, kind) else null
+                    }
                 )
             }
         }
@@ -858,7 +832,6 @@ class MainActivity : AppCompatActivity() {
                                         Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                                 )
                             }
-                            Thumbs.forgetFolder(this, perm.uri)
                             Recents.forgetFolder(this, perm.uri)
                         }
                     }
@@ -884,8 +857,11 @@ class MainActivity : AppCompatActivity() {
         val folded = foldForSearch(named)
         val dirs = allDirs.filter { nameMatches(it.name, folded) }
 
+        // Office files only: a folder's other files are not this fork's to open, and
+        // listing them would only lead to the unsupported card.
         val filteredFiles = files.filter { f ->
-            nameMatches(f.name, folded) && (filters.isEmpty() || badgeFor(f.name, f.mime).first in filters)
+            FileKind.detect(f.name.substringAfterLast('.', "").lowercase(), f.mime) != FileKind.UNSUPPORTED &&
+                nameMatches(f.name, folded) && (filters.isEmpty() || badgeFor(f.name, f.mime).first in filters)
         }
 
         val rows = mutableListOf<Row>()
@@ -896,8 +872,6 @@ class MainActivity : AppCompatActivity() {
         }
         filteredFiles.forEach { f ->
             val (badge, color) = badgeFor(f.name, f.mime)
-            val ext = f.name.substringAfterLast('.', "").lowercase()
-            val kind = FileKind.detect(ext, f.mime)
             val fileUri = DocumentsContract.buildDocumentUriUsingTree(crumb.treeUri, f.docId)
             val subtitle = listOfNotNull(
                 Formatter.formatShortFileSize(this, f.size).takeIf { f.size > 0 },
@@ -906,10 +880,7 @@ class MainActivity : AppCompatActivity() {
             ).joinToString(" · ").ifEmpty { null }
             rows += Row.Item(
                 badge, color, f.name, subtitle,
-                onClick = { openInViewer(fileUri, crumb.docId) },
-                thumb = if (Thumbs.supported(kind, ext, f.mime)) Row.Thumb(fileUri, kind, f.modified) else null,
-                // A photo, video or audio file Android can move to its bin, which is what picking is for
-                pickKey = fileUri.toString().takeIf { binnedAs(f.name, f.mime) != null && mayTrash(fileUri) }
+                onClick = { openInViewer(fileUri, crumb.docId) }
             )
         }
         if (rows.isEmpty()) {
@@ -943,11 +914,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Draws the nine tiles of the welcome grid: eight of the pairs [badgeFor] returns, and
-     * ETC for the kinds that have no tile.
+     * Draws the three tiles of the welcome grid: DOC, XLS and PPT.
      *
-     * The grid is filled here rather than declared nine times in the layout so that the
-     * first screen cannot end up naming a different set of things from the rows underneath
+     * The grid is filled here rather than declared in the layout so that the first
+     * screen cannot end up naming a different set of things from the rows underneath
      * it. The tint is the same call the adapter makes on a real row.
      */
     private fun fillFormatGrid(grid: ViewGroup) {
@@ -957,7 +927,7 @@ class MainActivity : AppCompatActivity() {
             tile.background.mutate().setTint(color)
             grid.addView(tile)
         }
-        // One description for all nine, and screenReaderFocusable is what makes the grid a
+        // One description for all three, and screenReaderFocusable is what makes the grid a
         // single stop rather than a container TalkBack walks into.
         grid.contentDescription = getString(R.string.what_it_opens)
         ViewCompat.setScreenReaderFocusable(grid, true)
@@ -1087,13 +1057,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private companion object {
+        const val MAX_UPDATE_NOTES_CHARS = 4000
         const val LICENCES_ASSET = "licences.md"
 
         /** Every extension Gander opens, by kind. FileKindTest holds it to the extension table. */
         const val FILE_TYPES_ASSET = "file_types.md"
 
-        /** Google Play's package: the installer Rate depends on, and the app it opens. */
-        const val PLAY_STORE = "com.android.vending"
+        /** The Office types the file picker is offered. */
+        val OFFICE_MIME_TYPES = arrayOf(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "application/msword",
+            "application/vnd.ms-excel",
+            "application/vnd.ms-powerpoint",
+        )
 
         /** How long a folder may take to read before the screen says anything about it. */
         const val RENDER_PROGRESS_DELAY_MS = 150L
@@ -1103,7 +1081,6 @@ class MainActivity : AppCompatActivity() {
         const val STATE_DOC_IDS = "stack.docIds"
         const val STATE_LABELS = "stack.labels"
         const val STATE_ACTIVE_FILTERS = "active_filters"
-        const val STATE_PICKED = "picked"
         const val STATE_QUERY = "folder_query"
     }
 }

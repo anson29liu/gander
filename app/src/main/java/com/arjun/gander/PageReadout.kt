@@ -2,8 +2,6 @@ package com.arjun.gander
 
 import android.annotation.SuppressLint
 import android.text.InputType
-import android.view.Gravity
-import android.view.LayoutInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
@@ -16,8 +14,8 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 
 /**
- * Where in the document the reader is: the readout at the foot of the screen, Go to page,
- * Contents and Text size, and the page or place kept for next time. The page says where it
+ * Where in the document the reader is: the readout at the foot of the screen, Go to page
+ * and Contents, and the page or place kept for next time. The page says where it
  * is over the channel, and the viewer hands that on here.
  */
 internal class PageReadout(
@@ -42,44 +40,29 @@ internal class PageReadout(
     var positionKey: String? = null
 
     /**
-     * Whether the document is a book, whose readout is how far through it the reader is and
-     * which has no page to go to.
-     */
-    var book = false
-
-    /**
-     * Where in a book the top of the screen is, or in a document that counts no pages where the
-     * reader is ([FileKind.keepsSpot]); see [Positions.Place]. Null until its page says.
+     * Where in a document that counts no pages the reader is ([FileKind.keepsSpot]);
+     * see [Positions.Place]. Null until its page says.
      */
     var docPlace: Positions.Place? = null
 
     /** Whether the document keeps its place rather than a page: see [FileKind.keepsSpot]. */
     var spotKept = false
 
-    /** Whether the chapter on screen takes the reader's text size. See [applyTextSize]. */
-    var bookReflows = true
-
-    /** A PDF's, a Word document's or a book's contents list, once its page has sent one. Empty for one with none. */
+    /** A Word document's contents list, once its page has sent one. Empty for one with none. */
     var listedContents: List<ContentsEntry> = emptyList()
 
     /** The text zoom the WebView came with, which is the phone's own font size setting. */
     var phoneTextZoom = 100
 
-    var countsPhotos = false
-
     val indicator: TextView by lazy { activity.findViewById(R.id.pageIndicator) }
 
     val fader by lazy { AutoHide(indicator, View.GONE) }
 
-    /** Bound once the toolbar exists, shown once pdf.html has said how long the file is. */
+    /** Bound once the toolbar exists, shown once the page has said how long the file is. */
     var goToPageItem: MenuItem? = null
 
-    /**
-     * Contents, shown once a PDF, a Word document or a book has sent its list, and Text size,
-     * for a book, a text or Markdown file and a web page.
-     */
+    /** Contents, shown once a Word document has sent its list. */
     var contentsItem: MenuItem? = null
-    var textSizeItem: MenuItem? = null
 
     /**
      * Put the page readout on screen, or keep it there.
@@ -91,8 +74,8 @@ internal class PageReadout(
      * readout that only appeared on crossing a boundary would be absent exactly when
      * somebody goes looking for it.
      *
-     * A no-op until a paged document, a PDF in either view, a Word document or a book, has said
-     * it is more than one page long, since nothing else sets the total.
+     * A no-op until a paged document, a Word document, has said it is more than one
+     * page long, since nothing else sets the total.
      */
     fun show() {
         if (pageTotal < 2 || searchOpen()) return
@@ -110,17 +93,8 @@ internal class PageReadout(
         // Description before text, as the search counter does it: anything already
         // reading this node has to find the spoken form in place by the time the
         // visible one changes under it.
-        if (book) {
-            // What a book's page counts is a stretch of its files and not a page anybody
-            // could turn to, so the reader is told how far through it they are
-            val percent = bookPercent(pageAt, pageTotal)
-            pill.contentDescription = activity.getString(R.string.book_position_spoken, percent)
-            pill.text = activity.getString(R.string.scroll_position, percent)
-            return
-        }
         pill.contentDescription = activity.getString(
-            if (countsPhotos) R.string.photo_indicator_spoken else R.string.page_indicator_spoken,
-            pageAt, pageTotal
+            R.string.page_indicator_spoken, pageAt, pageTotal
         )
         pill.text = activity.getString(R.string.page_indicator, pageAt, pageTotal)
     }
@@ -128,34 +102,29 @@ internal class PageReadout(
     fun restartIdle() {
         // A page readout does not fade under a screen reader: a view at zero alpha
         // cannot be reached by swipe navigation, and this is the only thing on screen
-        // that knows where in the document the reader is. Same reason media controls
-        // stay up. A percentage left over from a drag is not worth keeping, so that
-        // still goes.
+        // that knows where in the document the reader is. A percentage left over from
+        // a drag is not worth keeping, so that still goes.
         if (!touchExploration() || pageTotal < 2) fader.restartIdle()
         else fader.cancelIdle()
     }
 
     /**
-     * Contents is offered only where [showContentsList] would open: a book with its list, or a
-     * document with entries once it has said it has two pages or more. A PDF's or Word
-     * document's list can come before its first page count, and a tap then did nothing.
+     * Contents is offered only where [showContentsList] would open: a document with
+     * entries once it has said it has two pages or more. A Word document's list can
+     * come before its first page count, and a tap then did nothing.
      */
     fun showContentsItem() {
-        contentsItem?.isVisible = listedContents.isNotEmpty() && (book || pageTotal >= 2)
+        contentsItem?.isVisible = listedContents.isNotEmpty() && pageTotal >= 2
     }
 
     /**
-     * The document's contents list, from the menu. See [ContentsList]. A PDF's and a Word
-     * document's entries are pages, and the reader is on [pageAt]. A book's are chapters in
-     * reading order from one, and the reader is in the one its place names, which its page does
-     * not count past.
+     * The document's contents list, from the menu. See [ContentsList]. A Word
+     * document's entries are pages, and the reader is on [pageAt].
      */
     fun showContentsList() {
-        if (listedContents.isEmpty() || (!book && pageTotal < 2)) return
-        val here = if (book) (docPlace?.chapter ?: -1) + 1 else pageAt
-        val last = if (book) Int.MAX_VALUE else pageTotal
+        if (listedContents.isEmpty() || pageTotal < 2) return
         // Dark over a document in night mode, like Go to page
-        ContentsList.show(nightChrome.dialogs, listedContents, here, last, byChapter = book) {
+        ContentsList.show(nightChrome.dialogs, listedContents, pageAt, pageTotal) {
             channel.tell(PortCommand.contentsEntry(it))
         }
     }
@@ -171,7 +140,7 @@ internal class PageReadout(
     @SuppressLint("SetTextI18n")
     fun askForPage() {
         val total = pageTotal
-        if (total < 2 || book) return
+        if (total < 2) return
 
         // Dark over a document in night mode, like the rest of the viewer. See NightChrome.
         val themed = nightChrome.dialogs
@@ -223,72 +192,13 @@ internal class PageReadout(
         entry.setOnEditorActionListener { _, _, _ -> go(); true }
     }
 
-    /**
-     * Sets the size of a book's text, or a text or Markdown file's, by the WebView's own text
-     * zoom, which scales every letter and its line whatever unit the book gave the size in. A
-     * rule laid over the book's stylesheets would leave a book that sets its type in points
-     * where it was. The choice multiplies the zoom the WebView came with, so the phone's font
-     * size is where it starts.
-     *
-     * A page of a fixed size gets neither: it was drawn around its type at the size its book
-     * gave it, and larger letters run out of the boxes they were placed in.
-     */
-    fun applyTextSize() {
-        val web = webView() ?: return
-        web.settings.textZoom =
-            readerTextZoom(phoneTextZoom, Settings.textSize(activity), bookReflows)
-    }
-
-    /**
-     * The text size: a button either side of the size, each tap showing on the page at once.
-     * At the foot of the screen and with nothing dimmed, so the text being sized can be read
-     * above it. See [Settings.textSize].
-     */
-    fun askForTextSize() {
-        val themed = nightChrome.dialogs
-        val row = LayoutInflater.from(themed).inflate(R.layout.dialog_text_size, null)
-        val smaller = row.findViewById<View>(R.id.textSmaller)
-        val larger = row.findViewById<View>(R.id.textLarger)
-        val now = row.findViewById<TextView>(R.id.textSizeNow)
-        val sizes = Settings.TEXT_SIZES
-
-        fun show() {
-            val percent = Settings.textSize(activity)
-            // Description before text, as the page readout does it
-            now.contentDescription = activity.getString(R.string.text_size_spoken, percent)
-            now.text = activity.getString(R.string.scroll_position, percent)
-            smaller.isEnabled = percent > sizes.first()
-            larger.isEnabled = percent < sizes.last()
-        }
-        fun step(by: Int) {
-            val to = sizes.getOrNull(sizes.indexOf(Settings.textSize(activity)) + by) ?: return
-            Settings.setTextSize(activity, to)
-            applyTextSize()
-            show()
-        }
-        smaller.setOnClickListener { step(-1) }
-        larger.setOnClickListener { step(1) }
-        show()
-
-        val dialog = DialogBuilder(themed)
-            .setTitle(R.string.text_size)
-            .setView(row)
-            .setPositiveButton(R.string.done, null)
-            .create()
-        dialog.window?.apply {
-            setGravity(Gravity.BOTTOM)
-            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        }
-        dialog.show()
-    }
-
     /** The readout during a drag, where it always is, at the foot of the screen, rather than beside the thumb. */
     fun dragged(fraction: Float) {
         if (searchOpen()) return
         val pill = indicator
         if (pageTotal < 2) {
-            // Nothing else knows how far into a Word document or a five megabyte log the
-            // reader is, so the thumb says it rather than dragging blind.
+            // Nothing else knows how far into the document the reader is, so the
+            // thumb says it rather than dragging blind.
             val percent = (fraction * 100f).toInt().coerceIn(0, 100)
             pill.contentDescription = activity.getString(R.string.scroll_position_spoken, percent)
             pill.text = activity.getString(R.string.scroll_position, percent)
@@ -307,15 +217,15 @@ internal class PageReadout(
     val base by lazy { (indicator.layoutParams as ViewGroup.MarginLayoutParams).bottomMargin }
 
     /**
-     * Keeps the page a PDF or a Word document is on, or the place a book or another document is
+     * Keeps the page a Word document is on, or the place another Office document is
      * at, for the next time it is opened. See [Positions].
      *
      * On stop, rather than every time the readout changes, since a fling across three
      * hundred pages would otherwise be three hundred writes of a number of which only the
      * last matters. Stop arrives for Back, Home, a switch to another app and the screen
      * going off alike, and Android does not reclaim the process for memory before it. A
-     * book's page, and any page that keeps a place, works it out a moment after it stops
-     * moving, so one that arrives after the stop is saved as it arrives.
+     * page that keeps a place works it out a moment after it stops moving, so one that
+     * arrives after the stop is saved as it arrives.
      *
      * Nothing until the page has reported, so a document closed before it finished
      * opening keeps the page it had from last time.
@@ -328,8 +238,6 @@ internal class PageReadout(
             return
         }
         if (pageAt < 1 || pageTotal < 2) return
-        // A book that has said how far through it is but not yet where keeps the place it had
-        if (book && docPlace == null) return
         Positions.save(activity, key, pageAt, pageTotal, docPlace)
     }
 }

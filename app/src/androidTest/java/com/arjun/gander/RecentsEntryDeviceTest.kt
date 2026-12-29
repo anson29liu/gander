@@ -51,7 +51,7 @@ class RecentsEntryDeviceTest {
     fun aFileFromAnotherAppOpensInAnEntryOfItsOwnAndBackReturnsToThatApp() {
         val view = Intent(Intent.ACTION_VIEW)
             .setClassName(target, ViewerActivity::class.java.name)
-            .setDataAndType(downloadOf("six-pages.pdf"), "application/pdf")
+            .setDataAndType(downloadOf("report.docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val home = openFrom(scenario, view)
@@ -69,7 +69,7 @@ class RecentsEntryDeviceTest {
     @Test
     fun aFileOpenedInsideGanderStaysInGandersEntry() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            val home = openFrom(scenario, DeviceFixtures.viewIntent("six-pages.pdf"))
+            val home = openFrom(scenario, DeviceFixtures.viewIntent("report.docx"))
             assertThat(taskOf(resumed<ViewerActivity>())).isEqualTo(home)
         }
     }

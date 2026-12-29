@@ -211,21 +211,6 @@ def test_printed_paper_drops_what_the_screen_draws_around_it(viewer, page, html,
     assert style["page"].startswith("vw-sheet-")
 
 
-def test_a_pdf_with_a_password_says_it_is_locked(viewer, page, port):
-    viewer("pdf.html", "encrypted.pdf")
-    page.wait_for_selector("#vw-pw", timeout=15000)
-    channel = port()
-    assert channel.wait_for(r"locked") == "locked"
-
-
-def test_a_pdf_without_one_never_does(viewer, page, port):
-    viewer("pdf.html", "six-pages.pdf")
-    channel = port()
-    channel.wait_for(r"page \d+ \d+")
-    page.wait_for_timeout(300)
-    assert "locked" not in channel.messages()
-
-
 @pytest.mark.parametrize("paper", ["A4", "Letter"])
 def test_a_deck_prints_a_slide_to_a_sheet(viewer, page, paper):
     """Each on a sheet of its own size, fitted to the paper, with no ground, gap or shadow around it."""
@@ -244,10 +229,10 @@ def test_a_deck_prints_a_slide_to_a_sheet(viewer, page, paper):
 
 
 @pytest.mark.parametrize("html,fixture,ink", [
-    ("md.html", "notes.md", "#content"),
-    ("text.html", "plain.txt", "#content"),
+    ("docx.html", "report.docx", "#container"),
+    ("prose.html", "legacy.doc", "#container"),
 ])
-def test_markdown_and_text_print_black_on_white_from_a_dark_phone(viewer, page, html, fixture, ink):
+def test_a_document_prints_black_on_white_from_a_dark_phone(viewer, page, html, fixture, ink):
     page.emulate_media(color_scheme="dark")
     viewer(html, fixture)
     wait_until_done(page)
@@ -263,8 +248,3 @@ def test_markdown_and_text_print_black_on_white_from_a_dark_phone(viewer, page, 
     assert sheets(page, "A4") >= 1
 
 
-def test_a_text_files_show_more_button_stays_off_paper(viewer, page, made):
-    viewer("text.html", made("long.txt", b"line\n" * 1_200_000))
-    page.wait_for_selector("#moreBtn", state="visible", timeout=20000)
-    page.emulate_media(media="print")
-    assert page.evaluate("getComputedStyle(document.getElementById('more')).display") == "none"

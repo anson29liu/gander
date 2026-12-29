@@ -1,137 +1,7 @@
-"""Small readers over the pdf.html DOM, so the tests read as prose."""
+"""Small readers over the viewer pages, so the tests read as prose."""
 
 import io
 import zipfile
-
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
-
-# A canvas that has never been drawn is 300x150, because that is the HTML
-# default for the element and pdf.html leaves it alone until draw() sizes it.
-# blank() zeroes it on release. So the three states are told apart by size:
-# 300 wide means untouched, 0 means released, and anything else is a real
-# bitmap at PAGE_WIDTH * DPR across.
-DEFAULT_CANVAS_WIDTH = 300
-
-DRAWN = (
-    "() => [...document.querySelectorAll('#pages .pg canvas')]"
-    f".filter(c => c.width > {DEFAULT_CANVAS_WIDTH}).length"
-)
-RELEASED = (
-    "() => [...document.querySelectorAll('#pages .pg canvas')]"
-    ".filter(c => c.width === 0).length"
-)
-SLOTS = "() => document.querySelectorAll('#pages .pg').length"
-
-# A canvas wider than the default says only that a render has begun: pdf.mjs sizes
-# it before it asks pdf.js to draw into it. When the render ended is on the slot
-# pdf.mjs hangs on each .pg as _slot. Its state goes to "drawn" after the bitmap,
-# the night recolour and the text layer have all landed, and its mode is the night
-# setting that bitmap was drawn in, which draw() compares against the current one
-# and redraws when they differ. So "drawn, in the mode the page is in now" is the
-# one condition under which a page is finished, and the waits below are on that
-# rather than on a duration.
-SETTLED = (
-    "(pg) => { const s = pg && pg._slot; return !!s && s.state === 'drawn'"
-    " && s.mode === document.documentElement.classList.contains('vw-night'); }"
-)
-PAGES = "[...document.querySelectorAll('#pages .pg')]"
-
-
-def wait_for_pdf(page, pages=None, timeout=30000):
-    """Waits until one page is finished and the spinner has gone."""
-    page.wait_for_function(f"() => {PAGES}.some({SETTLED})", timeout=timeout)
-    page.wait_for_function(
-        "() => { const e = document.getElementById('vw-status');"
-        "return !e || getComputedStyle(e).display === 'none'"
-        " || e.className.indexOf('vw-error') >= 0; }",
-        timeout=timeout,
-    )
-    if pages is not None:
-        assert page.evaluate(SLOTS) == pages, (
-            f"expected {pages} page slots, saw {page.evaluate(SLOTS)}"
-        )
-    return page
-
-
-def wait_for_page(page, index=0, timeout=20000):
-    """Waits until page [index] is finished: drawn, turned over if night mode is on, words laid."""
-    page.wait_for_function(
-        f"(i) => ({SETTLED})(document.querySelectorAll('#pages .pg')[i])",
-        arg=index, timeout=timeout,
-    )
-    return page
-
-
-def scroll_to_page(page, index, timeout=20000):
-    """Scrolls page [index] to the top of the screen and waits for it to be finished there."""
-    page.evaluate("(i) => document.querySelectorAll('#pages .pg')[i].scrollIntoView()", index)
-    return wait_for_page(page, index, timeout)
-
-
-def slot_states(page):
-    """Each page's state as pdf.mjs has it, for saying what a wait was left looking at."""
-    return page.evaluate(
-        f"() => {PAGES}.map(pg => pg._slot"
-        " ? pg._slot.state + (pg._slot.mode ? ' night' : '') : '?')"
-    )
-
-
-def wait_for_band(page, timeout=20000):
-    """
-    Waits until nothing is queued or drawing: every page is either untouched or
-    finished in the current mode, and at least one is finished.
-
-    After a toggle this is the far side of the redraw. setNight() gives up every page
-    drawn in the other mode and asks for it again, and a page that lands in a mode the
-    reader has since left is given up once more by draw(), so the pages are settled
-    only when the last of those has come back.
-    """
-    try:
-        page.wait_for_function(
-            f"() => {{ const pgs = {PAGES}; const settled = {SETTLED};"
-            " return pgs.length > 0 && pgs.some(settled) && pgs.every(pg =>"
-            " pg._slot && (pg._slot.state === 'blank' || settled(pg))); }",
-            timeout=timeout,
-        )
-    except PlaywrightTimeoutError:
-        raise AssertionError(f"the pages never settled: {slot_states(page)}") from None
-    return page
-
-
-def after_frames(page, n=2):
-    """
-    Waits for [n] animation frames, for work the page does on the frame after an event
-    rather than in the event: the observers that draw and release pages report after
-    the frame a scroll landed in, and only then does the band move.
-    """
-    page.evaluate(
-        "(n) => new Promise(done => { const step = () =>"
-        " n-- > 0 ? requestAnimationFrame(step) : done(); step(); })",
-        n,
-    )
-    return page
-
-
-def wait_for_text_layer(page, timeout=20000):
-    """The text layer is built after the bitmap, so it is waited for separately."""
-    page.wait_for_function(
-        "() => document.querySelector('#pages .pg .textLayer span')", timeout=timeout
-    )
-    return page
-
-
-def drawn_count(page):
-    return page.evaluate(DRAWN)
-
-
-def released_count(page):
-    return page.evaluate(RELEASED)
-
-
-def canvas_widths(page):
-    return page.evaluate(
-        "() => [...document.querySelectorAll('#pages .pg canvas')].map(c => c.width)"
-    )
 
 
 def status_text(page):
@@ -148,7 +18,7 @@ def status_visible(page):
 
 def wait_until_done(page, timeout=20000):
     """
-    Waits for the status card to go, which the Office and text pages take down
+    Waits for the status card to go, which the Office pages take down
     only once the document is drawn. A failure leaves it up with the error in
     it instead, so text on the page alone does not prove the page got to the end.
     """
@@ -334,21 +204,6 @@ _COLOURS = """(canvas) => {
     }
   return [...seen.entries()].sort((a, b) => b[1] - a[1]);
 }"""
-
-
-def page_colours(page, index=0, floor=20):
-    """
-    The colours on one page's bitmap, commonest first.
-
-    [floor] drops the handful of samples that land on an antialiased edge, which
-    are a blend of two real colours and say nothing about what the filter did.
-    """
-    found = page.evaluate(
-        "(i) => (" + _COLOURS + ")"
-        "(document.querySelectorAll('#pages .pg')[i].querySelector('canvas'))",
-        index,
-    )
-    return {k: n for k, n in (found or []) if n >= floor}
 
 
 def tile_colours(page, floor=20):

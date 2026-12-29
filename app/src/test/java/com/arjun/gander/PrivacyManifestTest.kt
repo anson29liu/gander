@@ -17,7 +17,7 @@ import org.xmlpull.v1.XmlPullParser
 
 /**
  * What the manifest promises about data leaving the phone by a route that is not
- * Gander's own code: a cloud backup, a transfer to a new phone, and the WebView
+ * Gander Office's own code: a cloud backup, a transfer to a new phone, and the WebView
  * provider's own reporting. Each is one attribute or one line of meta-data, which is
  * exactly why each needs pinning. Deleting any of them changes nothing anyone would
  * see, and nothing else would fail.
@@ -104,7 +104,7 @@ class PrivacyManifestTest {
         assertThat(section.excludes).containsExactlyElementsIn(DOMAINS)
     }
 
-    /** The provider uploads these from its own process, which has the network access Gander does not. */
+    /** The provider uploads these from its own process, which has the network access documents here never use. */
     @Test
     fun theWebViewProviderIsToldNotToReportMetrics() {
         assertThat(metaData().getBoolean("android.webkit.WebView.MetricsOptOut", false)).isTrue()
@@ -116,22 +116,44 @@ class PrivacyManifestTest {
     }
 
     /**
-     * A file:// path from another app is read with Gander's access rather than the sender's,
-     * and with no storage permission the only paths that reaches are Gander's own, so Gander
-     * is not offered for one. The viewer refuses one anyway (ViewerActivity.INTERNAL_VIEWER);
-     * this keeps it out of the chooser. The content:// line is what stops this passing because
-     * nothing resolves at all.
+     * A file:// path from another app is read with Gander Office's access rather than the
+     * sender's, and with no storage permission the only paths that reaches are its own, so
+     * it is not offered for one. The viewer refuses one anyway
+     * (ViewerActivity.INTERNAL_VIEWER); this keeps it out of the chooser. The content://
+     * line is what stops this passing because nothing resolves at all.
      */
     @Test
     fun theViewerIsOfferedForContentButNotForPaths() {
-        fun offered(uri: String): Boolean {
+        fun offered(uri: String, type: String): Boolean {
             val intent = Intent(Intent.ACTION_VIEW)
                 .addCategory(Intent.CATEGORY_DEFAULT)
-                .setDataAndType(Uri.parse(uri), "application/pdf")
+                .setDataAndType(Uri.parse(uri), type)
             return context.packageManager.queryIntentActivities(intent, 0)
                 .any { it.activityInfo.name == ViewerActivity::class.java.name }
         }
-        assertThat(offered("content://some.files.app/document/1")).isTrue()
-        assertThat(offered("file:///sdcard/Download/report.pdf")).isFalse()
+        val docx =
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        assertThat(offered("content://some.files.app/document/1", docx)).isTrue()
+        assertThat(offered("file:///sdcard/Download/report.docx", docx)).isFalse()
+        // Office only: a PDF, an image and plain text are not offered at all.
+        assertThat(offered("content://some.files.app/document/1", "application/pdf"))
+            .isFalse()
+        assertThat(offered("content://some.files.app/document/1", "image/png")).isFalse()
+        assertThat(offered("content://some.files.app/document/1", "text/plain")).isFalse()
+    }
+
+    /**
+     * The two permissions the manual update check needs, and no others. The build
+     * asserts the same on the merged manifest; this pins what the source manifest
+     * asks for, so widening it is a deliberate change in two places.
+     */
+    @Test
+    fun onlyTheUpdatePermissionsAreRequested() {
+        val asked = Regex("""<uses-permission android:name="([^"]+)"""")
+            .findAll(MANIFEST).map { it.groupValues[1] }.toList()
+        assertThat(asked).containsExactly(
+            "android.permission.INTERNET",
+            "android.permission.REQUEST_INSTALL_PACKAGES",
+        )
     }
 }

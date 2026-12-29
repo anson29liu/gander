@@ -1,6 +1,5 @@
 """
-A document's contents list, sent to the app to list, issue #79: a PDF's outline, and a Word
-document's headings.
+A Word document's contents list, sent to the app to list, issue #79: its headings.
 
 The app reads the message in PortMessage.kt and lists it natively, so what is checked here is the
 message: one line per entry, each one entry's depth, page and title, and nothing at all for a
@@ -9,46 +8,11 @@ document with no outline or headings to show.
 
 import pytest
 
-from helpers import wait_for_pdf, wait_until_done
-
-
-def _pdf(target, pages, outline):
-    """
-    [outline] is (title, level, page) entries. Each has a destination of its own, since reportlab
-    keeps one outline entry for each and a second on the same one takes the first one's place.
-    """
-    from reportlab.lib.pagesizes import A4
-    from reportlab.pdfgen import canvas
-
-    c = canvas.Canvas(str(target), pagesize=A4, invariant=1)
-    for n in range(1, pages + 1):
-        c.drawString(72, 760, f"Page {n}")
-        for i, (_, _, page) in enumerate(outline):
-            if page == n:
-                c.bookmarkPage(f"e{i}")
-        c.showPage()
-    for i, (title, level, _) in enumerate(outline):
-        c.addOutlineEntry(title, f"e{i}", level=level)
-    c.save()
-    return target
-
-
-@pytest.fixture(scope="session")
-def outlined_pdf(tmp_path_factory):
-    return _pdf(tmp_path_factory.mktemp("outlined") / "outlined.pdf", 6, [
-        ("Front matter", 0, 1),
-        ("Chapter 1", 0, 2),
-        ("Section 1.1", 1, 3),
-        ("Section 1.1.1", 2, 4),
-        # A tab and a line break, which would split the entry in two, come out as spaces
-        ("Chapter\t2\nand after", 0, 5),
-        ("فصل سوم", 0, 6),
-        ("x" * 1000, 0, 6),
-    ])
+from helpers import wait_until_done
 
 
 def contents_of(port, timeout=15.0):
-    """Each entry's depth, place and title. A PDF's and a Word document's titles say no way or language."""
+    """Each entry's depth, place and title. A Word document's titles say no way or language."""
     message = port.wait_for(r"contents\n(?s:.*)", timeout)
     entries = []
     for line in message.split("\n")[1:]:
@@ -58,57 +22,8 @@ def contents_of(port, timeout=15.0):
     return entries
 
 
-def test_the_outline_comes_as_one_line_an_entry_with_its_depth_and_page(viewer, page, port, outlined_pdf):
-    viewer("pdf.html", outlined_pdf)
-    wait_for_pdf(page)
-    entries = contents_of(port())
-    assert entries[:6] == [
-        ["0", "1", "Front matter"],
-        ["0", "2", "Chapter 1"],
-        ["1", "3", "Section 1.1"],
-        ["2", "4", "Section 1.1.1"],
-        ["0", "5", "Chapter 2 and after"],
-        ["0", "6", "فصل سوم"],
-    ]
-    assert entries[6] == ["0", "6", "x" * 300], "a long title is not cut to what a list can show"
-    assert len(entries) == 7
-
-
-def test_a_port_that_opens_before_the_document_has_read_still_gets_the_list(
-        viewer, page, port, outlined_pdf):
-    """
-    The app hands the page its port when the page has finished loading, which can be either side
-    of the outline being read. The test above has the port come after; this has it come first.
-    """
-    viewer("pdf.html", outlined_pdf)
-    p = port()
-    wait_for_pdf(page)
-    assert len(contents_of(p)) == 7
-    page.wait_for_timeout(300)
-    assert len([m for m in p.messages() if m.startswith("contents")]) == 1, "the list was sent twice"
-
-
-def test_a_document_with_no_outline_sends_no_list(viewer, page, port, tmp_path):
-    plain = _pdf(tmp_path / "plain.pdf", 3, [])
-    viewer("pdf.html", plain)
-    wait_for_pdf(page)
-    p = port()
-    p.wait_for(r"page 1 3")
-    page.wait_for_timeout(500)
-    assert not [m for m in p.messages() if m.startswith("contents")]
-
-
-def test_one_page_sends_no_list_since_it_has_nowhere_to_go(viewer, page, port, tmp_path):
-    single = _pdf(tmp_path / "single.pdf", 1, [("Only", 0, 1)])
-    viewer("pdf.html", single)
-    wait_for_pdf(page)
-    p = port()
-    page.wait_for_timeout(800)
-    assert not [m for m in p.messages() if m.startswith("contents")]
-
-
 # ---------------------------------------------------------------------------
-# A Word document's headings, sent the same way
+# A Word document's headings
 # ---------------------------------------------------------------------------
 
 _W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'

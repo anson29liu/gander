@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.16-office.1 (2026-12-29)
+
+- First Gander Office build: a fork of Gander 2.16 (mokshablr/gander, by Arjun
+  Maniyani, MIT) narrowed to Word, Excel and PowerPoint. PDF, photos, video,
+  audio, EPUB, zip, STL, DXF, Markdown, HTML and text files are no longer opened.
+- A manual update check in About: only when pressed does it ask GitHub for the
+  latest release, and a downloaded APK is installed only after its SHA-256
+  matches the checksum published beside it. Documents are still read offline.
+
 ## 2.16 (2026-12-28)
 
 - Slides come in the order the presentation gives them. A deck whose slides had been moved could

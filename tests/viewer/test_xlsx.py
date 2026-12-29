@@ -97,14 +97,10 @@ def test_a_csv_is_not_taken_for_another_format_by_its_first_letters(csv, head):
     assert cells("A2", "B3") == ["orders", "total"]
 
 
-@pytest.mark.parametrize("name", ["export.csv", "export"])
-def test_a_csv_in_a_windows_code_page_is_read_in_the_one_the_app_finds(csv, name):
-    """The guess is TextEncoding.kt's, as in the text viewer; as Latin-1 both were garbage"""
-    text = "Город,Цена\nМосква,5\n"
-    assert csv(text.encode("cp1251"), name, encoding="windows-1251")("A1", "A2") == ["Город", "Москва"]
-
-
-def test_a_csv_the_app_has_no_guess_for_keeps_windows_euro_sign_and_quotes(csv):
+def test_a_csv_in_windows_1252_keeps_its_euro_sign_and_quotes(csv):
+    # Gander Office has no CSV entry point and no code page guessing (that went
+    # with the text viewer); sheet text without a byte order mark is read as
+    # windows-1252, which is what Excel writes on a Western Windows.
     text = "item,price\ncafé “Bon” – large,€5\n"
     assert csv(text.encode("cp1252"))("A2", "B2") == ["café “Bon” – large", "€5"]
 

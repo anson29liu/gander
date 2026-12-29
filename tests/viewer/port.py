@@ -1,5 +1,5 @@
 """
-The message channel ViewerActivity opens into pdf.html.
+The message channel ViewerActivity opens into a viewer page.
 
 PageChannel.open creates a MessageChannel, keeps port1 and posts port2 into
 the page as "vw-search-port". The page takes e.ports[0] and speaks the

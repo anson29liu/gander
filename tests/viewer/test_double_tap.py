@@ -7,9 +7,8 @@ TOUCH_ACTION = "() => getComputedStyle(document.documentElement).touchAction"
 
 @pytest.mark.parametrize("html,fixture", [
     ("docx.html", "report.docx"),
-    ("prose.html", "letter.odt"),
+    ("prose.html", "legacy.doc"),
     ("pptx.html", "deck.pptx"),
-    ("imgweb.html", "icon.svg"),
 ])
 def test_a_page_the_app_zooms_turns_chromiums_own_double_tap_zoom_off(viewer, page, html, fixture):
     """Without it Chromium zooms the same double tap as well."""

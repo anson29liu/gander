@@ -1,7 +1,7 @@
 """
-Reopening every document where it was left, issue #92: a Word document at its page, as a PDF
-is (test_pdf_resume.py), and the documents that count no pages at the place their page says,
-"at <part> <past>", handed back on the URL as at=<part>.<past>. See spot.js.
+Reopening every document where it was left, issue #92: a Word document at its page, and the
+documents that count no pages at the place their page says, "at <part> <past>", handed back
+on the URL as at=<part>.<past>. See spot.js.
 
 The app keeps what the page last said and hands it back, so the place said on reopening has to
 be the place asked for. A place put on screen and then read back as another would walk the
@@ -34,26 +34,12 @@ def scroll_to_middle(page):
     page.evaluate("() => window.scrollTo(0, document.documentElement.scrollHeight * 0.45)")
 
 
-def text_doc(made):
-    return "text.html", made("long.txt", numbered_lines())
-
-
-def md_doc(made):
-    body = "\n\n".join(f"## Part {i}\n\nParagraph {i} of a long Markdown file, *with* some **marks**." for i in range(300))
-    return "md.html", made("long.md", "# Notes\n\n" + body)
-
-
-def html_doc(made):
-    body = "".join(f"<h2>Part {i}</h2><p>Paragraph {i} of a long saved page.</p>" for i in range(300))
-    return "html.html", made("long.htm", f"<!doctype html><html><body>{body}</body></html>")
-
-
 def rtf_doc(made):
     body = "\\par ".join(f"Paragraph {i} of a long letter, set as Rich Text." for i in range(400))
     return "prose.html", made("long.rtf", "{\\rtf1\\ansi " + body + "}")
 
 
-DOCUMENTS = [text_doc, md_doc, html_doc, rtf_doc]
+DOCUMENTS = [rtf_doc]
 
 
 def opened(viewer, page, port, html, path, **params):
@@ -94,7 +80,7 @@ def test_moving_the_page_from_the_app_lets_go_of_a_place_reopened_at(viewer, pag
     of either, the page stops holding a reopened place, so a picture coming in afterwards doesn't
     pull the reader back up to it. Told nothing, it is still held there, as the pictures need.
     """
-    html, path = md_doc(made)
+    html, path = rtf_doc(made)
     p = opened(viewer, page, port, html, path)
     scroll_to_middle(page)
     part, past = settled_place(p).split()[1:]
@@ -107,45 +93,20 @@ def test_moving_the_page_from_the_app_lets_go_of_a_place_reopened_at(viewer, pag
     page.evaluate("""() => {
         const late = document.createElement("div");
         late.style.height = "400px";
-        document.querySelector("#content").appendChild(late);
+        document.querySelector("#container").appendChild(late);
     }""")
     page.wait_for_timeout(600)
     assert (page.evaluate("() => window.scrollY") > 0) == held
 
 
 def test_a_document_at_its_top_says_its_start(viewer, page, port, made):
-    html, path = text_doc(made)
+    html, path = rtf_doc(made)
     p = opened(viewer, page, port, html, path)
     p.wait_for(r"at 0 0")
 
 
-def test_the_place_is_the_line_at_the_top_of_the_screen(viewer, page, port, made):
-    """Asked for line 300, the text file opens with line 300 just under the top."""
-    html, path = text_doc(made)
-    at = len(numbered_lines(300))
-    p = opened(viewer, page, port, html, path, at=f"0.{at}")
-    assert settled_place(p) == f"at 0 {at}"
-    shown = page.evaluate("""() => {
-      const text = document.getElementById('content').firstChild;
-      const range = document.createRange();
-      range.setStart(text, %d); range.setEnd(text, %d);
-      return range.getBoundingClientRect().top;
-    }""" % (at, at + 1))
-    assert 0 <= shown < 40
-
-
-def test_a_text_file_draws_on_to_a_place_past_its_first_part(viewer, page, port, made):
-    """A file larger than the first part drawn reopens past it, drawing what comes between."""
-    line = "x" * 99 + "\n"
-    path = made("huge.txt", line * 60000)
-    at = 100 * 55000
-    p = opened(viewer, page, port, "text.html", path, at=f"0.{at}")
-    said = settled_place(p, timeout=20)
-    assert said == f"at 0 {at}"
-
-
 def test_a_place_past_the_end_opens_at_the_top(viewer, page, port, made):
-    html, path = text_doc(made)
+    html, path = rtf_doc(made)
     p = opened(viewer, page, port, html, path, at="0.99999999")
     assert settled_place(p) == "at 0 0"
     assert page.evaluate("() => window.scrollY") == 0

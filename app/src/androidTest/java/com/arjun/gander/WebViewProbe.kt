@@ -13,9 +13,8 @@ import org.json.JSONTokener
 /**
  * Reads a viewer page by running JavaScript in the WebView showing it.
  *
- * Espresso-Web is the obvious tool and works for every other page, but its
- * bridge returns nothing at all against pdf.html, the only page loaded as an
- * ES module, so this asks the WebView directly.
+ * Espresso-Web is the obvious tool, but asking the WebView directly works
+ * for every page alike.
  */
 object WebViewProbe {
 
@@ -79,13 +78,3 @@ fun <T : Any> waitFor(what: String, probe: () -> T?): T {
 }
 
 /** Waits for the page to say the PDF needs a password, which keeps Print from sending it. */
-fun awaitPrintLocked(scenario: ActivityScenario<ViewerActivity>) {
-    val deadline = System.currentTimeMillis() + 30_000
-    while (System.currentTimeMillis() < deadline) {
-        var locked = false
-        scenario.onActivity { locked = it.printLocked }
-        if (locked) return
-        Thread.sleep(250)
-    }
-    throw AssertionError("The viewer never heard the PDF needs a password, so Print would send it")
-}

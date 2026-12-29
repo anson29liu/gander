@@ -18,7 +18,7 @@ import org.robolectric.android.controller.ActivityController
 /**
  * The viewer's side of the cards a page puts up in place of a document: the one saying it could not
  * be shown, which takes the document's actions away and offers the file to another app, and the
- * one for a format Gander doesn't know, which has nothing to search until View as text.
+ * one for a format this fork doesn't open, which has nothing to search.
  *
  * The WebView is Robolectric's, so no page runs here. The page's half is in
  * tests/viewer/test_status_card.py and test_unsupported.py.
@@ -46,7 +46,7 @@ class DocumentCardTest {
 
     @Test
     fun aDocumentThatFailedLosesWhatWouldActOnIt() {
-        val viewer = open("not-a-pdf.pdf").get()
+        val viewer = open("report.docx").get()
         viewer.pageSays("page 1 3")
         assertThat(viewer.shows(R.id.action_search)).isTrue()
         assertThat(viewer.shows(R.id.action_night_mode)).isTrue()
@@ -56,7 +56,7 @@ class DocumentCardTest {
 
         for (gone in listOf(
             R.id.action_search, R.id.action_night_mode, R.id.action_print,
-            R.id.action_go_to_page, R.id.action_contents, R.id.action_text_size,
+            R.id.action_go_to_page, R.id.action_contents,
         )) {
             assertThat(viewer.shows(gone)).isFalse()
         }
@@ -67,25 +67,25 @@ class DocumentCardTest {
 
     @Test
     fun theCardsButtonOffersTheFileToTheOtherAppsThatOpenIt() {
-        val viewer = open("not-a-pdf.pdf").get()
+        val viewer = open("report.docx").get()
         viewer.pageSays("failed", "elsewhere")
 
         val chooser = shadowOf(viewer).nextStartedActivity
         assertThat(chooser.action).isEqualTo(Intent.ACTION_CHOOSER)
         val view = IntentCompat.getParcelableExtra(chooser, Intent.EXTRA_INTENT, Intent::class.java)!!
         assertThat(view.action).isEqualTo(Intent.ACTION_VIEW)
-        assertThat(view.data).isEqualTo(FixtureProvider.uriFor("not-a-pdf.pdf"))
-        assertThat(view.type).isEqualTo("application/pdf")
+        assertThat(view.data).isEqualTo(FixtureProvider.uriFor("report.docx"))
+        assertThat(view.type).isEqualTo("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
         assertThat(view.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION).isNotEqualTo(0)
         @Suppress("DEPRECATION")
         val excluded = chooser.getParcelableArrayExtra(Intent.EXTRA_EXCLUDE_COMPONENTS)!!.toList()
         assertThat(excluded).contains(ComponentName(context, ViewerActivity::class.java))
     }
 
-    /** Only the card that has the button may ask, as only the card with the simple view's may ask for that. */
+    /** Only the card that has the button may ask for the file to be sent elsewhere. */
     @Test
     fun aDocumentStillShownCannotBeSentElsewhere() {
-        val viewer = open("not-a-pdf.pdf").get()
+        val viewer = open("report.docx").get()
         viewer.pageSays("elsewhere")
         assertThat(shadowOf(viewer).nextStartedActivity).isNull()
     }
@@ -105,26 +105,22 @@ class DocumentCardTest {
     /** Only the prose page draws an outline, so no other page can claim one to send the file on. */
     @Test
     fun aPageThatIsNotTheProsePageCannotClaimAnOutline() {
-        val viewer = open("not-a-pdf.pdf").get()
+        val viewer = open("report.docx").get()
         viewer.pageSays("outline", "elsewhere")
         assertThat(shadowOf(viewer).nextStartedActivity).isNull()
     }
 
     @Test
-    fun theUnknownFormatCardHasNothingToSearchUntilViewAsText() {
+    fun theUnknownFormatCardHasNothingToSearch() {
         // Not even while the card's page is still loading
         assertThat(open("opaque.xyz", finished = false).get().shows(R.id.action_search)).isFalse()
 
         val viewer = open("opaque.xyz").get()
         assertThat(shadowOf(viewer.web).lastLoadedUrl).contains("/unsupported.html")
         assertThat(viewer.shows(R.id.action_search)).isFalse()
-
-        val web = viewer.web
-        web.webViewClient.onPageFinished(web, "https://$ASSET_HOST/assets/viewer/text.html?name=opaque.xyz")
-        assertThat(viewer.shows(R.id.action_search)).isTrue()
-
-        // Only Gander's own text page; a page from anywhere else is not the file turned into text
-        web.webViewClient.onPageFinished(web, "https://example.com/assets/viewer/text.html")
-        assertThat(viewer.shows(R.id.action_search)).isFalse()
+        assertThat(viewer.shows(R.id.action_night_mode)).isFalse()
+        // The file itself can still be handed on
+        assertThat(viewer.shows(R.id.action_share)).isTrue()
+        assertThat(viewer.shows(R.id.action_save_copy)).isTrue()
     }
 }

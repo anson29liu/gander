@@ -18,7 +18,7 @@ import androidx.core.view.ViewCompat
  * this class exists. Reading the scroll here rather than asking the page is what lets
  * one thumb serve every viewer, including those with no channel back to the
  * app at all. It is also why the thumb is a native view and not drawn in the page:
- * pdf.html has no viewport meta and is zoomed to fit from a fixed 980 CSS px layout,
+ * docx.html has no viewport meta and is zoomed to fit from a fixed 980 CSS px layout,
  * so a position: fixed scrubber would be pinned to a viewport the reader is not
  * looking at and would slide off screen the moment they pinched in.
  */
@@ -97,21 +97,13 @@ internal class FastScroll(
      * does not, and the gate then opens and puts a vertical scrubber over an image
      * somebody is panning in two directions.
      *
-     * Nothing else is excluded by kind, and UNSUPPORTED in particular must not be: its
-     * "View as text" button replaces the card with text.html inside this same WebView
-     * while the kind here stays UNSUPPORTED, and the file it does that for is exactly the
-     * multi-megabyte one worth scrubbing. Geometry already hides the thumb on the card,
-     * which is a screenful, and brings it back on the text, which is not.
      */
     @SuppressLint("ClickableViewAccessibility")
     fun setUp(web: ScrollProbeWebView, kind: FileKind) {
         turnOff()
-        if (kind == FileKind.IMAGE_WEB) return
         enabled = true
         // Gander's thumb replaces the WebView's own bar rather than sitting beside it.
-        // This is the View's scrollbar and not a web one, so no stylesheet reaches it;
-        // it stays on for a photo, where the thumb deliberately does not appear and that
-        // bar is then the only position feedback there is.
+        // This is the View's scrollbar and not a web one, so no stylesheet reaches it.
         web.isVerticalScrollBarEnabled = false
 
         // Rotation does not rebuild this activity, so there is no onCreate to measure

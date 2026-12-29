@@ -1,68 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Gander</string>
+    <string name="app_name">Gander Office</string>
     <!-- About's opening line. It names the main kinds only, since the File types row below it
          lists every one. -->
-    <string name="main_subtitle">Opens documents, spreadsheets, slides, photos, video, audio and more. Everything renders on your phone, nothing is uploaded.</string>
+    <string name="main_subtitle">Word、Excel、PowerPoint，離線開啟，不上傳文件。</string>
     <!-- The site's own h1, docs/index.html -->
-    <string name="welcome_headline">Take a gander at any file.</string>
-    <!-- The second half is checkable: the About dialog reads the permission list back out of
-         Android rather than asserting it. -->
-    <string name="welcome_promise">Nothing is uploaded. Gander has no internet permission.</string>
-    <!-- Every kind Gander opens, the ones behind the ETC tile included, since a screen reader
-         hears it in place of the first screen's tiles. FormatRegistryTest fails until a new
-         kind is named here. -->
-    <string name="what_it_opens">Opens PDFs, Word, OpenDocument and Rich Text documents, Excel spreadsheets, PowerPoint slides, images, video, audio, Markdown, web pages, text files, books, zips, 3D models and CAD drawings.</string>
+    <string name="welcome_headline">Word、Excel、PowerPoint</string>
+    <!-- The promise, exactly: documents never leave the phone, and the network is
+         touched only when the reader asks for an update check in About. -->
+    <string name="welcome_promise">文件永遠離線讀取。只有你手動按檢查更新時才連網。</string>
+    <!-- Every kind Gander Office opens, since a screen reader hears it in place of
+         the first screen's tiles. -->
+    <string name="what_it_opens">Opens Word documents (doc, docx), Excel spreadsheets (xls, xlsx, including password-protected ones) and PowerPoint slides (ppt, pptx).</string>
     <string name="open_a_file">Open a file</string>
     <string name="recent_files">Recent files</string>
     <string name="folders">Folders</string>
     <string name="add_folder">Add a folder</string>
     <string name="no_recents_hint">Files you open appear here for quick access.</string>
-    <string name="no_folders_hint">Grant a folder to browse its files right here. Gander needs no storage permission to do it.</string>
+    <string name="no_folders_hint">Grant a folder to browse its Office files right here. Gander Office needs no storage permission to do it.</string>
     <string name="empty_folder">Nothing to show in this folder.</string>
-    <string name="folder_unreadable">Gander can\'t read this folder. It may have been moved or deleted, or be on storage that was taken out.</string>
-    <!-- What the list of a .zip says in place of its contents. The second is a zip handed
-         over as a stream rather than a file, which has to be read from the start and so
-         cannot be looked inside; a saved copy is a file. -->
-    <string name="archive_unreadable">Gander can\'t read this zip. It may be damaged, or not a zip at all.</string>
-    <string name="archive_not_seekable">Gander can\'t look inside this zip from where it is. Save a copy from the menu and open that instead.</string>
-    <string name="archive_too_large">This zip holds more files than Gander can list.</string>
-    <!-- Beside a file in a zip that is listed and cannot be opened, and what tapping it says.
-         A password-protected file opens with its password, and says why when it cannot: it is
-         locked with PKWARE's Strong Encryption, which next to nothing writes. -->
-    <string name="entry_locked">Password protected</string>
-    <string name="entry_locked_unsupported">This file is locked in a way Gander can\'t unlock</string>
-    <string name="entry_unsupported">Packed in a format Gander can\'t unpack</string>
-    <string name="entry_unsupported_open">This file is packed in a way Gander can\'t read</string>
-    <!-- Asking for a file's password, in the words the PDF viewer asks for a PDF's -->
-    <string name="password_title">This file is password protected</string>
-    <string name="password_message">Enter its password to open it.</string>
-    <string name="password">Password</string>
-    <string name="password_open">Open</string>
-    <string name="password_wrong">That password did not work.</string>
-    <!-- Choosing how a zip's names are read, when Gander's guess is wrong. Named by language
-         first, since that is what a reader recognises, and by code page after it, which is
-         what anyone who knows the term is looking for. -->
-    <string name="name_encoding">File name encoding</string>
-    <string name="name_encoding_automatic">Automatic</string>
-    <string name="name_encoding_automatic_as">Automatic: %1$s</string>
-    <string name="encoding_utf8">Unicode (UTF-8)</string>
-    <string name="encoding_gbk">Chinese, Simplified (GBK)</string>
-    <string name="encoding_big5">Chinese, Traditional (Big5)</string>
-    <string name="encoding_sjis">Japanese (Shift_JIS)</string>
-    <string name="encoding_korean">Korean (EUC-KR)</string>
-    <string name="encoding_cp866">Cyrillic (DOS 866)</string>
-    <string name="encoding_cp1251">Cyrillic (Windows 1251)</string>
-    <string name="encoding_cp850">Western European (DOS 850)</string>
-    <string name="encoding_cp437">English (DOS 437)</string>
-    <string name="encoding_cp852">Central European (DOS 852)</string>
-    <string name="encoding_cp737">Greek (DOS 737)</string>
-    <string name="encoding_cp857">Turkish (DOS 857)</string>
-    <string name="encoding_cp862">Hebrew (DOS 862)</string>
-    <string name="encoding_cp720">Arabic (DOS 720)</string>
-    <string name="encoding_cp874">Thai (874)</string>
-    <string name="encoding_cp775">Baltic (DOS 775)</string>
-    <string name="encoding_cp1258">Vietnamese (1258)</string>
+    <string name="folder_unreadable">Gander Office can\'t read this folder. It may have been moved or deleted, or be on storage that was taken out.</string>
     <string name="removed">Removed</string>
     <string name="undo">Undo</string>
     <!-- Removing a recent file or a folder gives back Gander's access to it, and Android has
@@ -70,16 +27,16 @@
          again. Hence a question first and an Undo after, issue #39. The row is swiped away
          over a bin, so each question says the thing itself stays where it is. -->
     <string name="remove_recent_title">Remove from recent files?</string>
-    <string name="remove_recent_message">%1$s stays where it is, but Gander will lose access to it. Opening it again means finding it in the system picker.</string>
-    <!-- A file opened from a folder added in Gander, which the folder keeps open -->
+    <string name="remove_recent_message">%1$s stays where it is, but Gander Office will lose access to it. Opening it again means finding it in the system picker.</string>
+    <!-- A file opened from a folder added in Gander Office, which the folder keeps open -->
     <string name="remove_recent_in_folder_message">%1$s stays where it is, and you can still open it from its folder.</string>
     <!-- The button beside the Recent files heading, and the button that says yes to its question -->
     <string name="clear_recents">Clear all</string>
     <string name="clear_recents_spoken">Clear all recent files</string>
     <string name="clear_recents_title">Clear recent files?</string>
-    <string name="clear_recents_message">Your files stay where they are, but Gander will lose access to them. Opening one again means finding it in the system picker, or in a folder you added.</string>
+    <string name="clear_recents_message">Your files stay where they are, but Gander Office will lose access to them. Opening one again means finding it in the system picker, or in a folder you added.</string>
     <string name="remove_folder_title">Remove folder?</string>
-    <string name="remove_folder_message">Nothing in %1$s is deleted, but Gander will lose access to it. Granting it back means finding it in the system picker again.</string>
+    <string name="remove_folder_message">Nothing in %1$s is deleted, but Gander Office will lose access to it. Granting it back means finding it in the system picker again.</string>
     <!-- Also the TalkBack label for removing a row, which the swipe does -->
     <string name="remove">Remove</string>
     <string name="search_in_document">Search in document</string>
@@ -92,7 +49,7 @@
     <!-- The viewer's menu, for the file after or before this one in its folder (#87) -->
     <string name="next_file">Next file</string>
     <string name="previous_file">Previous file</string>
-    <!-- The chooser's title for the button on the card saying Gander could not show a file. The
+    <!-- The chooser's title for the button on the card saying Gander Office could not show a file. The
          button's own words are in app.js. -->
     <string name="open_elsewhere">Open in another app</string>
     <string name="open_elsewhere_failed">This file can\'t be handed to another app</string>
@@ -107,8 +64,6 @@
     <!-- Spoken form, for the same reason match_count has one: a screen reader reads
          "12/357" as a fraction -->
     <string name="page_indicator_spoken">Page %1$d of %2$d</string>
-    <!-- The same readout over a folder's photos, which are swiped through rather than paged -->
-    <string name="photo_indicator_spoken">Photo %1$d of %2$d</string>
     <string name="go_to_page">Go to page</string>
     <!-- Turns the page itself dark, which the phone's own dark mode deliberately does
          not: a document is paper and stays white at midnight. Named for what it is for
@@ -118,71 +73,46 @@
     <!-- Under the name of a file of no known format that reads as text, and so opened as
          text with no card to say why. What was done comes first: at a font size above 1.19 a
          360dp bar has no room for the whole line, and it is the end that gets cut. Issue #51. -->
-    <string name="unknown_shown_as_text">Shown as text, unknown format</string>
     <!-- A Markdown file or a web page, in the viewer's menu, and the line under its name while
          it is shown as the text it is written in -->
-    <string name="show_as_text">Show as text</string>
-    <string name="shown_as_text">Shown as text</string>
     <!-- Under the name of a PDF in the simple view, on a phone whose WebView pdf.js can't run
          on: its pages are pictures, so there is no text to search, and the renderer draws no
          filled-in form fields, and draws highlights and comments only from Android 15. -->
-    <string name="simple_view_line">Simple view: no search, notes or form entries</string>
-    <string name="simple_view_line_notes">Simple view: no search or form entries</string>
     <string name="page_number">Page number</string>
     <string name="page_range">1 to %1$d</string>
     <string name="page_out_of_range">Enter a page between 1 and %1$d</string>
     <string name="go">Go</string>
-    <!-- What the readout says while the thumb is dragged through anything that is not
-         a PDF, where nothing else knows how far in you are -->
+    <!-- What the readout says while the thumb is dragged through a document that is
+         not paged, where nothing else knows how far in you are -->
     <string name="scroll_position">%1$d%%</string>
     <string name="scroll_position_spoken">%1$d percent through the document</string>
-    <!-- A book has no pages, so its readout says how far through it the reader is, in the
-         same figures as the line above. A screen reader says the sign as "percent". -->
-    <string name="book_position_spoken">%1$d%% through the book</string>
     <string name="contents">Contents</string>
-    <!-- The page beside an entry in a PDF's or a Word document's contents list, then what a screen
+    <!-- The page beside an entry in a Word document's contents list, then what a screen
          reader says for it, and for the entry the reader is in -->
     <string name="contents_page">%1$d</string>
     <string name="contents_page_spoken">Page %1$d</string>
     <string name="contents_here">You are here</string>
-    <string name="text_size">Text size</string>
-    <!-- The two buttons show a small and a large letter. A screen reader says these. -->
-    <string name="text_smaller">Smaller text</string>
-    <string name="text_larger">Larger text</string>
-    <string name="text_smaller_label" translatable="false">A\u2212</string>
-    <string name="text_larger_label" translatable="false">A+</string>
-    <string name="text_size_spoken">Text size %1$d%%</string>
-    <string name="done">Done</string>
-    <!-- The one kind of notification Gander posts, named in the phone's settings for the app:
-         play and pause on the lock screen while a track plays on with the screen off -->
-    <string name="audio_controls_channel">Audio controls</string>
     <!-- Non-breaking spaces keep the menu path on one line, so "Gander." never wraps alone -->
-    <string name="open_with_hint">Tip: in your file manager, tap any file and choose Open\u00A0with\u00A0&gt;\u00A0Gander.</string>
+    <string name="open_with_hint">Tip: in your file manager, tap a Word, Excel or PowerPoint file and choose Open\u00A0with\u00A0&gt;\u00A0Gander\u00A0Office.</string>
     <string name="back">Back</string>
-    <string name="about_gander">About Gander</string>
-    <!-- The two home menu items above About Gander. That one already names the app, so
-         these stay short and start with a verb. Rate appears where Google Play installed
-         the copy, and Switch to Google Play takes its place anywhere else. -->
-    <string name="rate_app">Rate</string>
-    <string name="switch_to_play">Switch to Google Play</string>
+    <string name="about_gander">About Gander Office</string>
     <string name="share_app">Share</string>
-    <!-- What Share hands over. The link is the site rather than the Play listing, so it
-         works for whoever receives it, however they install. -->
-    <string name="share_app_text">Gander, an offline file viewer for Android: %1$s</string>
+    <!-- What Share hands over: this fork's repository, where its releases live. -->
+    <string name="share_app_text">Gander Office, an offline Word/Excel/PowerPoint viewer for Android: %1$s</string>
     <string name="about_version">Version %1$s</string>
     <string name="about_permissions_label">Permissions this app requests</string>
     <string name="about_permissions_none">None</string>
     <!-- Sits under the permission line, which Gander reads back from Android at
          runtime rather than asserting for itself -->
-    <string name="about_permissions_detail">Asked of Android just now, not written here in advance. Gander has no internet permission either, so it cannot send your files anywhere.</string>
+    <string name="about_permissions_detail">Asked of Android just now, not written here in advance. 文件永遠離線讀取。只有你手動按檢查更新時才連網。</string>
     <string name="about_file_types">File types</string>
-    <string name="about_file_types_detail">Every format Gander opens, by kind</string>
-    <string name="about_made_by">Made by Arjun Maniyani</string>
+    <string name="about_file_types_detail">Word、Excel、PowerPoint，含已知限制</string>
+    <string name="about_made_by">原作者 Arjun Maniyani</string>
     <string name="about_made_by_url" translatable="false">arjun.maniyani.com</string>
-    <string name="about_source">Source code</string>
+    <string name="about_source">Fork 來源 mokshablr/gander</string>
     <string name="about_source_url" translatable="false">github.com/mokshablr/gander</string>
     <string name="about_licences">Open source licences</string>
-    <string name="about_licences_detail">Full text for every bundled library</string>
+    <string name="about_licences_detail">MIT 與內含函式庫授權全文</string>
     <string name="about_copyright" translatable="false">MIT licence. Copyright © 2026 Arjun Maniyani.</string>
     <string name="about_close">Close</string>
     <string name="no_browser">No app can open links</string>
@@ -194,8 +124,8 @@
     <string name="address_copied">Address copied</string>
     <string name="link_address">Link address</string>
     <!-- Each becomes the viewer's title, so it reads as the document it is -->
-    <string name="licences_file_name" translatable="false">Open source licences.md</string>
-    <string name="file_types_file_name" translatable="false">File types.md</string>
+    <string name="licences_file_name" translatable="false">Open source licences</string>
+    <string name="file_types_file_name" translatable="false">File types</string>
     <string name="licences_failed">The licences file can\'t be opened</string>
     <string name="file_types_failed">The file types page can\'t be opened</string>
     <!-- Shown where the document was, after Android takes the renderer process
@@ -222,78 +152,22 @@
     <string name="save_copy_taken">A file with this name already exists. Save the copy under a new name.</string>
     <!-- A photo in a folder added in Gander, which Android moves to its bin after its own prompt.
          Bin is the word Android's British English uses, as Gander's English is British. -->
-    <string name="delete_photo">Delete</string>
-    <string name="photo_trashed">Moved to the bin</string>
-    <string name="photo_not_trashed">The photo could not be moved to the bin</string>
     <!-- Picking several of a folder's photos to delete together, in the viewer or the folder's
          list, since Android's one prompt then covers them all. Asked for on issue #75, where
          its prompt for every photo was hundreds of extra taps. -->
-    <string name="select_photos">Select photos</string>
     <!-- The same in a folder's list, where videos and audio can be picked as well as photos -->
-    <string name="select_files">Select files</string>
-    <plurals name="photos_selected">
-        <item quantity="one">%d selected</item>
-        <item quantity="other">%d selected</item>
-    </plurals>
-    <string name="select_photo">Select this photo</string>
-    <string name="unselect_photo">Unselect this photo</string>
-    <string name="stop_selecting">Stop selecting</string>
-    <string name="selected">Selected</string>
-    <string name="not_selected">Not selected</string>
-    <plurals name="photos_trashed">
-        <item quantity="one">%d photo moved to the bin</item>
-        <item quantity="other">%d photos moved to the bin</item>
-    </plurals>
-    <plurals name="photos_not_trashed">
-        <item quantity="one">%d photo could not be moved to the bin</item>
-        <item quantity="other">%d photos could not be moved to the bin</item>
-    </plurals>
     <!-- The same where videos or audio were among them -->
-    <string name="file_not_trashed">The file could not be moved to the bin</string>
-    <plurals name="files_trashed">
-        <item quantity="one">%d file moved to the bin</item>
-        <item quantity="other">%d files moved to the bin</item>
-    </plurals>
-    <plurals name="files_not_trashed">
-        <item quantity="one">%d file could not be moved to the bin</item>
-        <item quantity="other">%d files could not be moved to the bin</item>
-    </plurals>
     <!-- A switch in a folder's menu, asked for on issue #75: Delete then asks Android to delete
          the files outright, where its bin keeps them on the phone for 30 days and only some
          gallery apps can empty it. Android still asks first, in its own prompt. -->
-    <string name="delete_for_good">Delete for good</string>
     <!-- What is said after a delete for good, as the lines above are after a move to the bin -->
-    <string name="photo_deleted">Deleted</string>
-    <string name="photo_not_deleted">The photo could not be deleted</string>
-    <string name="file_not_deleted">The file could not be deleted</string>
-    <plurals name="photos_deleted">
-        <item quantity="one">%d photo deleted</item>
-        <item quantity="other">%d photos deleted</item>
-    </plurals>
-    <plurals name="photos_not_deleted">
-        <item quantity="one">%d photo could not be deleted</item>
-        <item quantity="other">%d photos could not be deleted</item>
-    </plurals>
-    <plurals name="files_deleted">
-        <item quantity="one">%d file deleted</item>
-        <item quantity="other">%d files deleted</item>
-    </plurals>
-    <plurals name="files_not_deleted">
-        <item quantity="one">%d file could not be deleted</item>
-        <item quantity="other">%d files could not be deleted</item>
-    </plurals>
     <!-- Some went and some stayed: the two sentences above, one after the other. -->
-    <string name="photos_trashed_some">%1$s. %2$s</string>
     <!-- Turns the photo on screen a quarter turn clockwise, to look at. The file stays as it is. -->
-    <string name="rotate_photo">Rotate</string>
     <string name="print">Print</string>
-    <string name="print_locked">This PDF has a password, so Android can\'t print it</string>
     <string name="print_failed">This file can\'t be printed</string>
     <string name="url_author" translatable="false">https://arjun.maniyani.com/</string>
     <string name="url_source" translatable="false">https://github.com/mokshablr/gander</string>
-    <string name="url_site" translatable="false">https://arjun.maniyani.com/gander/</string>
-    <!-- Only reached when the Play Store app will not open the listing itself -->
-    <string name="url_play_listing" translatable="false">https://play.google.com/store/apps/details?id=%1$s</string>
+    <string name="url_site" translatable="false">https://github.com/anson29liu/gander</string>
     <!-- Folder sort and filter -->
     <string name="sort_by">Sort by</string>
     <string name="filter">Filter</string>
@@ -307,19 +181,25 @@
     <string name="reset_filter">Reset filter</string>
     <string name="filter_subtitle">Filtered: %1$s</string>
     <string name="filter_empty">No files match the active filter.</string>
-    <string name="filter_pdf">PDF</string>
     <string name="filter_doc">Word documents</string>
     <string name="filter_xls">Excel spreadsheets</string>
     <string name="filter_ppt">PowerPoint slides</string>
-    <string name="filter_img">Images</string>
-    <string name="filter_vid">Video</string>
-    <string name="filter_aud">Audio</string>
-    <string name="filter_md">Markdown</string>
-    <string name="filter_txt">Text and code</string>
-    <string name="filter_model">3D models</string>
-    <string name="filter_drawing">CAD drawings</string>
-    <string name="filter_archive">Archives</string>
     <!-- Searching a folder's names, issue #80 -->
     <string name="search_folder">Search this folder</string>
     <string name="search_empty">Nothing here has “%1$s” in its name.</string>
+    <!-- The manual update check in About: the only network use in the app. -->
+    <string name="about_check_update">檢查更新（手動）</string>
+    <string name="about_check_update_detail">只在你按下時連到 GitHub 查最新版本；文件不會上傳。</string>
+    <string name="update_checking">正在向 GitHub 查詢最新版本…</string>
+    <string name="update_latest">已是最新版本（%1$s）。</string>
+    <string name="update_available_title">有新版本 %1$s</string>
+    <string name="update_available_message">目前版本 %1$s，新版本 %2$s。\n\n%3$s\n\n按下載後會下載安裝檔並核對 SHA-256，核對通過才交給系統安裝。</string>
+    <string name="update_download_install">下載並安裝</string>
+    <string name="update_downloading">正在下載並核對 SHA-256…</string>
+    <string name="update_failed_title">更新失敗</string>
+    <string name="update_install_permission_title">需要允許安裝</string>
+    <string name="update_install_permission_message">安裝檔已下載並通過 SHA-256 核對，但 Android 尚未允許 Gander Office 安裝更新。請到系統設定允許「安裝未知應用程式」，再回來按一次檢查更新。</string>
+    <string name="update_open_settings">前往設定</string>
+    <string name="update_no_installer">這支手機沒有可用的安裝程式，無法安裝更新。</string>
+    <string name="update_no_notes">（這個版本沒有附更新說明。）</string>
 </resources>

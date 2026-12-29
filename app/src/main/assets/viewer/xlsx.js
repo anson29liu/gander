@@ -34,11 +34,11 @@ function refuseSheetsElsewhere(bytes) {
  * csvText. dense keeps each row's cells in an array, faster past 10,000 rows; bookFiles keeps the
  * parts xlsx-styles.js reads the looks from; cellNF keeps each number's format, for its halves;
  * nodim ignores the size a file declares, which a crafted one can make the largest Excel allows,
- * and measures the cells there are. [guessed] is the code page the app took the file for, or null.
+ * and measures the cells there are.
  */
-function readWorkbook(bytes, guessed) {
+function readWorkbook(bytes) {
   refuseSheetsElsewhere(bytes);
-  var text = csvText(bytes, guessed);
+  var text = csvText(bytes);
   if (text !== null) text = withSeparator(text);
   else {
     try {
@@ -55,10 +55,9 @@ function readWorkbook(bytes, guessed) {
 /*
  * A CSV's text, or null for a file that is not one, a workbook named .csv among them: those have a
  * zero byte near their start, which text has only in UTF-16, and UTF-16 says so with its mark.
- * Text that is not UTF-8 is in the code page the app guessed, as in the text viewer, or in Windows'
- * Western one where it had none to give.
+ * Text that is not UTF-8 is read in Windows' Western code page.
  */
-function csvText(bytes, guessed) {
+function csvText(bytes) {
   if (WORKBOOK_EXT.test(vwExt)) return null;
   var text, marked = vwEncodingOf(bytes, null);
   if (marked === "utf-8") {
@@ -66,7 +65,7 @@ function csvText(bytes, guessed) {
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch (e) {
-      text = vwDecoder(guessed || "windows-1252").decode(bytes);
+      text = vwDecoder("windows-1252").decode(bytes);
     }
   } else {
     text = vwDecoder(marked).decode(bytes);
@@ -1278,11 +1277,10 @@ function unlocked(bytes) {
   });
 }
 
-var guessed = null;
-vwFetchDoc("buffer", WORKBOOK_EXT.test(vwExt) ? null : function (label) { guessed = label; })
+vwFetchDoc("buffer")
   .then(function (buf) { return unlocked(new Uint8Array(buf)); })
   .then(function (bytes) {
-    var wb = readWorkbook(bytes, guessed);
+    var wb = readWorkbook(bytes);
     if (!wb.SheetNames.length) throw new Error("The workbook has no sheets");
     var root = document.documentElement;
     var tabs = document.getElementById("tabs");

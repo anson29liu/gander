@@ -32,7 +32,7 @@ def contrast(page, selector, prop="color"):
 
 def failed_card(viewer, page, scheme):
     page.emulate_media(color_scheme=scheme)
-    viewer("pdf.html", "not-a-pdf.pdf")
+    viewer("docx.html", "opaque.xyz")
     page.wait_for_selector(".vw-error", state="attached", timeout=20000)
 
 
@@ -74,8 +74,8 @@ def test_a_page_given_no_channel_has_no_button(viewer, page):
 
 
 def test_an_error_over_a_document_still_shown_says_nothing(viewer, page, port):
-    """text.js's for the rest of a long file: what was read is still on the page."""
-    viewer("text.html", "plain.txt")
+    """What was read is still on the page, so a late error says nothing to the app."""
+    viewer("docx.html", "report.docx")
     wait_until_done(page)
     channel = port()
     page.evaluate("vwError('Could not read the rest of this file', 'gone', true)")
@@ -88,7 +88,7 @@ def test_an_error_over_a_document_still_shown_says_nothing(viewer, page, port):
 def test_the_password_prompt_is_readable_on_either_phone(viewer, page, scheme):
     """On a dark phone the retry line was the light theme's red on the dark card, 1.6 to 1, under a white field."""
     page.emulate_media(color_scheme=scheme)
-    viewer("pdf.html", "encrypted.pdf")
+    viewer("xlsx.html", "locked.xlsx", night=1 if scheme == "dark" else 0)
     page.wait_for_selector("#vw-pw", timeout=15000)
     page.fill("#vw-pw", "wrong")
     page.click(".vw-ask-btn")

@@ -36,7 +36,7 @@ class ListingTest {
         const val AA = 4.5
 
         val ALL_BADGES: Map<String, Int> =
-            (WELCOME_BADGES + TXT_BADGE + FILE_BADGE + ZIP_BADGE + MODEL_BADGE + DRAWING_BADGE).toMap() +
+            (WELCOME_BADGES + FILE_BADGE).toMap() +
                 mapOf("DIR" to DIR_COLOR, "ADD" to ADD_COLOR)
     }
 
@@ -61,8 +61,8 @@ class ListingTest {
     @Test
     fun theMeasuredRatiosAreStillWhatTheCommentSays() {
         val documented = mapOf(
-            "PDF" to 6.54, "PPT" to 5.20, "FILE" to 4.65,
-            "DIR" to 4.90, "ADD" to 6.54, "3D" to 7.91, "CAD" to 6.11,
+            "DOC" to 5.75, "XLS" to 5.13, "PPT" to 5.20, "FILE" to 4.65,
+            "DIR" to 4.90, "ADD" to 6.54,
         )
         documented.forEach { (label, expected) ->
             assertThat(contrastWithWhite(ALL_BADGES.getValue(label)))
@@ -70,16 +70,12 @@ class ListingTest {
         }
     }
 
-    /**
-     * AUD is the tightest in the set at 4.52, two hundredths above the line.
-     * Pinned so that darkening or lightening it by a shade is a deliberate act
-     * rather than something noticed in a Play report weeks later.
-     */
+    /** FILE is the tightest in the set, pinned so a shade either way is deliberate. */
     @Test
-    fun audioIsTheTightestBadgeAndStillPasses() {
+    fun fileIsTheTightestBadgeAndStillPasses() {
         val worst = ALL_BADGES.minBy { contrastWithWhite(it.value) }
-        assertThat(worst.key).isEqualTo("AUD")
-        assertThat(contrastWithWhite(worst.value)).isWithin(0.01).of(4.52)
+        assertThat(worst.key).isEqualTo("FILE")
+        assertThat(contrastWithWhite(worst.value)).isWithin(0.01).of(4.65)
         assertThat(contrastWithWhite(worst.value)).isAtLeast(AA)
     }
 
@@ -90,82 +86,24 @@ class ListingTest {
     @Test
     fun eachKindGetsItsOwnBadge() {
         val expected = mapOf(
-            "lease.pdf" to PDF_BADGE,
             "report.docx" to DOC_BADGE,
+            "legacy.doc" to DOC_BADGE,
             "budget.xlsx" to XLS_BADGE,
-            "notes.csv" to XLS_BADGE,
+            "budget.xls" to XLS_BADGE,
             "deck.pptx" to PPT_BADGE,
-            "holiday.jpg" to IMG_BADGE,
-            "sketch.svg" to IMG_BADGE,
-            "clip.mp4" to VID_BADGE,
-            "song.mp3" to AUD_BADGE,
-            "readme.md" to MD_BADGE,
-            "main.kt" to TXT_BADGE,
-            "photos.zip" to ZIP_BADGE,
-            "bracket.stl" to MODEL_BADGE,
-            "plate.dxf" to DRAWING_BADGE,
-            "novel.epub" to DOC_BADGE,
+            "survey.ppt" to PPT_BADGE,
+            // Everything else, relatives included, is the fallback
+            "lease.pdf" to FILE_BADGE,
+            "notes.csv" to FILE_BADGE,
+            "holiday.jpg" to FILE_BADGE,
+            "readme.md" to FILE_BADGE,
+            "photos.zip" to FILE_BADGE,
+            "bracket.stl" to FILE_BADGE,
+            "novel.epub" to FILE_BADGE,
         )
         expected.forEach { (name, badge) ->
             assertThat(badgeFor(name, null)).isEqualTo(badge)
         }
-    }
-
-    /**
-     * A DXF with no name to go on says what it is by its registered type, which is an image's:
-     * CAD, not IMG, since the picture viewer cannot draw one.
-     */
-    @Test
-    fun aDrawingIsLabelledCadWhateverItIsCalled() {
-        assertThat(DRAWING_BADGE.first).isEqualTo("CAD")
-        assertThat(badgeFor("attachment", "image/vnd.dxf")).isEqualTo(DRAWING_BADGE)
-        listOf(XLS_BADGE, MODEL_BADGE, IMG_BADGE, DOC_BADGE).forEach {
-            assertThat(DRAWING_BADGE.second).isNotEqualTo(it.second)
-        }
-        assertThat(DRAWING_BADGE.second).isNotEqualTo(DIR_COLOR)
-    }
-
-    /**
-     * A model that arrives with no name to go on still says what it is, by the type Android
-     * gives a .stl. 3D rather than STL, because a model is what the file is, and STL is only
-     * one way of writing one down.
-     */
-    @Test
-    fun aModelIsLabelled3dWhateverItIsCalled() {
-        assertThat(MODEL_BADGE.first).isEqualTo("3D")
-        assertThat(badgeFor("attachment", "application/vnd.ms-pki.stl")).isEqualTo(MODEL_BADGE)
-        assertThat(MODEL_BADGE.second).isNotEqualTo(DOC_BADGE.second)
-        assertThat(MODEL_BADGE.second).isNotEqualTo(IMG_BADGE.second)
-    }
-
-    /**
-     * A zip wears the folder's colour, because it behaves as one: it opens as a list to go
-     * into. Issue #30. Its label is its own, so it is never mistaken for a folder on the phone.
-     */
-    @Test
-    fun aZipIsAFolderColouredZip() {
-        assertThat(ZIP_BADGE.first).isEqualTo("ZIP")
-        assertThat(ZIP_BADGE.second).isEqualTo(DIR_COLOR)
-        assertThat(badgeFor("attachment", "application/zip")).isEqualTo(ZIP_BADGE)
-    }
-
-    /**
-     * Audio and video share a kind and are told apart by extension, because a
-     * file with no picture in it should not promise one.
-     */
-    @Test
-    fun audioAndVideoAreSeparatedWithinTheOnePlayerKind() {
-        assertThat(badgeFor("song.flac", null)).isEqualTo(AUD_BADGE)
-        assertThat(badgeFor("clip.mkv", null)).isEqualTo(VID_BADGE)
-    }
-
-    /** A name that says neither leaves it to the type, and a video's name wins over an audio type. */
-    @Test
-    fun audioKnownOnlyByItsTypeIsBadgedAsAudio() {
-        assertThat(badgeFor("recording", "audio/ogg")).isEqualTo(AUD_BADGE)
-        assertThat(badgeFor("book.m4b", "Audio/MP4")).isEqualTo(AUD_BADGE)
-        assertThat(badgeFor("recording", "video/mp4")).isEqualTo(VID_BADGE)
-        assertThat(badgeFor("clip.mp4", "audio/mp4")).isEqualTo(VID_BADGE)
     }
 
     @Test
@@ -176,32 +114,33 @@ class ListingTest {
     }
 
     @Test
-    fun theThreeOlderWordProcessorFormatsShareTheWordBadge() {
+    fun onlyTheOlderWordFormatSharesTheWordBadge() {
         assertThat(badgeFor("legacy.doc", null)).isEqualTo(DOC_BADGE)
-        assertThat(badgeFor("minutes.rtf", null)).isEqualTo(DOC_BADGE)
-        assertThat(badgeFor("letter.odt", null)).isEqualTo(DOC_BADGE)
+        assertThat(badgeFor("minutes.rtf", null)).isEqualTo(FILE_BADGE)
+        assertThat(badgeFor("letter.odt", null)).isEqualTo(FILE_BADGE)
     }
 
     /** The prose page draws an old PowerPoint file as an outline, but in the list it is slides. */
     @Test
     fun anOlderPowerPointFileHasTheSlidesBadge() {
         assertThat(badgeFor("survey.ppt", null)).isEqualTo(PPT_BADGE)
-        assertThat(badgeFor("survey.pps", null)).isEqualTo(PPT_BADGE)
-        assertThat(badgeFor("survey.pot", null)).isEqualTo(PPT_BADGE)
+        assertThat(badgeFor("survey.pps", null)).isEqualTo(FILE_BADGE)
+        assertThat(badgeFor("survey.pot", null)).isEqualTo(FILE_BADGE)
         assertThat(badgeFor("survey", "application/vnd.ms-powerpoint")).isEqualTo(PPT_BADGE)
     }
 
     @Test
     fun theExtensionIsReadWhateverItsCase() {
-        assertThat(badgeFor("LEASE.PDF", null)).isEqualTo(PDF_BADGE)
-        assertThat(badgeFor("Holiday.JPG", null)).isEqualTo(IMG_BADGE)
+        assertThat(badgeFor("REPORT.DOCX", null)).isEqualTo(DOC_BADGE)
+        assertThat(badgeFor("Budget.XLSX", null)).isEqualTo(XLS_BADGE)
     }
 
     /** The provider's MIME type is used when the name carries no extension. */
     @Test
     fun theMimeTypeAnswersWhenTheNameDoesNot() {
-        assertThat(badgeFor("scan", "application/pdf")).isEqualTo(PDF_BADGE)
-        assertThat(badgeFor("sheet", "text/csv")).isEqualTo(XLS_BADGE)
+        assertThat(badgeFor("scan", "application/msword")).isEqualTo(DOC_BADGE)
+        assertThat(badgeFor("sheet", "application/vnd.ms-excel")).isEqualTo(XLS_BADGE)
+        assertThat(badgeFor("sheet", "text/csv")).isEqualTo(FILE_BADGE)
     }
 
     // ---------------------------------------------------------------
@@ -209,8 +148,8 @@ class ListingTest {
     // ---------------------------------------------------------------
 
     @Test
-    fun theWelcomeGridShowsNineDistinctKinds() {
-        assertThat(WELCOME_BADGES).hasSize(9)
+    fun theWelcomeGridShowsThreeDistinctKinds() {
+        assertThat(WELCOME_BADGES).hasSize(3)
         assertThat(WELCOME_BADGES.map { it.first }).containsNoDuplicates()
         assertThat(WELCOME_BADGES.map { it.second }).containsNoDuplicates()
     }
@@ -222,19 +161,11 @@ class ListingTest {
         assertThat(WELCOME_BADGES.map { it.first }).doesNotContain("FILE")
     }
 
-    /**
-     * Every tile but the last is a badge some real file would actually get, and the last,
-     * ETC, stands for exactly the kinds left without a tile of their own.
-     */
+    /** Every tile is a badge some real Office file would actually get. */
     @Test
     fun everyWelcomeTileIsReachableFromSomeFile() {
-        val reachable = listOf(
-            "a.pdf", "a.docx", "a.xlsx", "a.pptx", "a.jpg",
-            "a.mp4", "a.mp3", "a.md", "a.txt", "a.zip",
-        ).map { badgeFor(it, null) }
-        assertThat(WELCOME_BADGES.last()).isEqualTo(ETC_BADGE)
-        assertThat(reachable).containsAtLeastElementsIn(WELCOME_BADGES.dropLast(1))
-        assertThat(reachable - WELCOME_BADGES.toSet()).containsExactly(TXT_BADGE, ZIP_BADGE)
+        val reachable = listOf("a.docx", "a.xlsx", "a.pptx").map { badgeFor(it, null) }
+        assertThat(reachable).containsExactlyElementsIn(WELCOME_BADGES)
     }
 
     // ---------------------------------------------------------------
@@ -242,7 +173,7 @@ class ListingTest {
     // ---------------------------------------------------------------
 
     private fun dir(name: String) = ChildDoc("id-$name", name, MIME_DIR, 0, 0)
-    private fun file(name: String) = ChildDoc("id-$name", name, "application/pdf", 10, 0)
+    private fun file(name: String) = ChildDoc("id-$name", name, "application/msword", 10, 0)
 
     @Test
     fun directoriesComeBeforeFiles() {
@@ -380,8 +311,8 @@ class ListingTest {
     }
 
     @Test
-    fun supportedFilterTypesCoversAllTwelveFormats() {
-        val expectedBadges = listOf("PDF", "DOC", "XLS", "PPT", "IMG", "VID", "AUD", "MD", "TXT", "3D", "CAD", "ZIP")
+    fun supportedFilterTypesCoversTheThreeOfficeFormats() {
+        val expectedBadges = listOf("DOC", "XLS", "PPT")
         assertThat(SUPPORTED_FILTER_TYPES.map { it.badge }).containsExactlyElementsIn(expectedBadges).inOrder()
     }
 }

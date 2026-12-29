@@ -91,31 +91,18 @@ internal sealed interface PortMessage {
      */
     data class SearchCount(val at: Int, val total: Int, val done: Boolean) : PortMessage
 
-    /** The PDF asked for a password, which Android's printing has no way to give it. */
-    data object Locked : PortMessage
-
     /**
-     * Where in a book the top of the screen is: the chapter by its number in the reading
-     * order, from nought, and how many of its letters and pictures are [past]. Finer than
-     * [Page], and what the book reopens at. See [Positions.Place].
+     * Where in a document that counts no pages the reader is: a chapter-like stretch
+     * by its number, from nought, and how much is [past] it. What the document
+     * reopens at. See [Positions.Place].
      */
     data class Place(val chapter: Int, val past: Int) : PortMessage
 
     /**
-     * The page has something for Back to do before it leaves the viewer, or no longer has: the
-     * address of a link open over the document, or a place to go back to after a link inside the
-     * book.
+     * The page has something for Back to do before it leaves the viewer, or no longer
+     * has: a sheet's selected cell, whose bar Back puts away first.
      */
     data class Covered(val on: Boolean) : PortMessage
-
-    /**
-     * Whether the chapter on screen is laid out afresh for the screen, and so takes the
-     * reader's text size. A page of a fixed size does not: see [PageReadout.applyTextSize].
-     */
-    data class Reflows(val on: Boolean) : PortMessage
-
-    /** The reader asked on the card for the PDF's simple view. See [ViewerActivity.askForSimpleView]. */
-    data object SimpleView : PortMessage
 
     /**
      * The page put up its card saying the document could not be shown, in place of the
@@ -134,26 +121,19 @@ internal sealed interface PortMessage {
     data object Outline : PortMessage
 
     /**
-     * Whether a PDF's pages are pinched smaller than the screen's width, which the page draws
-     * itself since the WebView zooms out no further. While they are, a double tap is the page's,
-     * back to the fitted width: see [DoubleTapZoom.leftToPage].
-     */
-    data class Shrunk(val on: Boolean) : PortMessage
-
-    /**
-     * A document's contents list, a PDF's outline, a Word document's headings or a book's own list,
-     * for the viewer to show: see [ContentsList]. The one message that carries the document's
-     * words, as plain text that is only ever shown.
+     * A Word document's contents list, for the viewer to show: see [ContentsList].
+     * The one message that carries the document's words, as plain text that is only
+     * ever shown.
      */
     data class Contents(val entries: List<ContentsEntry>) : PortMessage
 }
 
 /**
  * One line of a document's contents list. [depth] counts from nought at the top level. [place] is
- * where the entry goes, from one: a page of a PDF or a Word document, or a chapter of a book in
- * reading order. It is nought for an entry that goes nowhere, which is listed and cannot be tapped.
+ * where the entry goes, from one: a page of a Word document. It is nought for an entry that
+ * goes nowhere, which is listed and cannot be tapped.
  * [dir] is which way the title reads, "auto", "ltr" or "rtl", and [lang] its language tag, empty
- * for none: a book's labels say both (#54).
+ * for none.
  */
 internal data class ContentsEntry(
     val depth: Int,
@@ -207,23 +187,16 @@ private fun parseContents(data: String): PortMessage? {
  *
  * Null covers a message of the wrong length, a field that is not an integer,
  * and a set of integers that could not describe a real document: a page before
- * the first or after the last, a place before a book's first chapter, or a
- * negative count. The caller drops those silently.
+ * the first or after the last, or a negative count. The caller drops those silently.
  */
 internal fun parsePortMessage(data: String?): PortMessage? {
     // Whole messages, each one exact, so nothing a page says by accident reads as one
     when (data) {
-        "locked" -> return PortMessage.Locked
         "cover 1" -> return PortMessage.Covered(true)
         "cover 0" -> return PortMessage.Covered(false)
-        "reflow 1" -> return PortMessage.Reflows(true)
-        "reflow 0" -> return PortMessage.Reflows(false)
-        "simple" -> return PortMessage.SimpleView
         "failed" -> return PortMessage.Failed
         "elsewhere" -> return PortMessage.OpenElsewhere
         "outline" -> return PortMessage.Outline
-        "shrunk 1" -> return PortMessage.Shrunk(true)
-        "shrunk 0" -> return PortMessage.Shrunk(false)
     }
     if (data != null && data.startsWith("contents\n")) return parseContents(data)
     val said = data?.split(" ") ?: return null

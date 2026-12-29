@@ -23,20 +23,12 @@ class ZeroPermissionTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    /** Exactly the two the manual update check needs, and the self-granted receiver one. */
     @Test
-    fun theInstalledAppHasNoInternetPermission() {
-        val granted = context.checkPermission(
-            android.Manifest.permission.INTERNET,
-            android.os.Process.myPid(),
-            android.os.Process.myUid()
-        )
-        assertThat(granted).isEqualTo(PackageManager.PERMISSION_DENIED)
-    }
-
-    /** Nothing outside the one self-granted signature permission. */
-    @Test
-    fun theOnlyPermissionIsTheSelfGrantedReceiverOne() {
+    fun theOnlyPermissionsAreTheUpdateOnesAndTheSelfGrantedReceiverOne() {
         val allowed = setOf(
+            android.Manifest.permission.INTERNET,
+            android.Manifest.permission.REQUEST_INSTALL_PACKAGES,
             "${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         )
         val info = context.packageManager.getPackageInfo(

@@ -27,13 +27,15 @@ class ReleaseHygieneTest {
             Regex("""versionCode\s*=\s*(\d+)""").find(BUILD_FILE)!!.groupValues[1].toInt()
 
         /**
-         * From 1.17 on, Play's build of a release takes the even code one above GitHub's, since
-         * Play offers an update only over a lower code. Its notes are pasted into Play Console and
-         * F-Droid builds GitHub's codes, so no changelog file is read for it.
+         * Upstream's Play build took the even code above GitHub's from code 20 on, so
+         * those codes have no changelog file. This fork is not on Play and simply
+         * increments; the gaps before its first code (54) are upstream's.
          */
         const val PLAY_CODES_FROM = 20
+        const val FORK_FIRST_CODE = 54
 
-        fun isPlays(code: Int) = code >= PLAY_CODES_FROM && code % 2 == 0
+        fun isPlays(code: Int) =
+            code in PLAY_CODES_FROM until FORK_FIRST_CODE && code % 2 == 0
 
         val LISTING = File(REPO, "fastlane/metadata/android")
         val ENGLISH = File(LISTING, "en-US")
@@ -62,13 +64,13 @@ class ReleaseHygieneTest {
     }
 
     /**
-     * Two components, never three. Gander versions are 1.13, not 1.13.0, and a
-     * patch component appearing means somebody reached for a habit rather than
-     * the scheme.
+     * The fork's version scheme: the upstream base it forked from, then
+     * -office.N. Anything else means somebody reached for a habit rather than
+     * the scheme the update check parses.
      */
     @Test
-    fun theVersionNameHasNoPatchComponent() {
-        assertThat(VERSION_NAME).matches("""\d+\.\d+""")
+    fun theVersionNameFollowsTheForkScheme() {
+        assertThat(VERSION_NAME).matches("""\d+\.\d+-office\.\d+""")
     }
 
     /**
@@ -115,11 +117,10 @@ class ReleaseHygieneTest {
         assertThat(missing).isEmpty()
     }
 
-    /** A release that adds 1 rather than 2 lands on the code Play's build of the last one already has. */
+    /** The fork's codes start where upstream's stopped, and only move up. */
     @Test
-    fun theVersionCodeLeavesTheOneAboveItForPlay() {
-        assertThat("versionCode $VERSION_CODE is Play's: ${isPlays(VERSION_CODE)}")
-            .isEqualTo("versionCode $VERSION_CODE is Play's: false")
+    fun theVersionCodeIsAtLeastTheForksFirst() {
+        assertThat(VERSION_CODE).isAtLeast(FORK_FIRST_CODE)
     }
 
     /**
@@ -228,10 +229,10 @@ class ReleaseHygieneTest {
     }
 
     /**
-     * Zero permissions is the whole promise, and app/build.gradle.kts fails
-     * the build if the merged manifest requests one, or exports a component nobody
-     * signed off on. That gate is the thing that must not quietly disappear, so
-     * its absence fails here too.
+     * Only the update check's two permissions is the promise, and
+     * app/build.gradle.kts fails the build if the merged manifest requests any
+     * other, or exports a component nobody signed off on. That gate is the thing
+     * that must not quietly disappear, so its absence fails here too.
      */
     @Test
     fun thePermissionGateIsStillWiredToEveryOutput() {
@@ -241,6 +242,8 @@ class ReleaseHygieneTest {
         assertThat(build).contains("bundle\$suffix")
         assertThat(build).contains("package\$suffix")
         assertThat(build).contains("exportedAllowlist")
+        assertThat(build).contains("android.permission.INTERNET")
+        assertThat(build).contains("android.permission.REQUEST_INSTALL_PACKAGES")
     }
 
     /**

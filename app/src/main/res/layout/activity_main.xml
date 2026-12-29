@@ -66,8 +66,7 @@
 
         <!-- A folder's search, issue #80: the viewer's search bar without its match buttons, since
              here the matches are the list. A bar of its own rather than a field in the toolbar,
-             so the toolbar can still say how many photos are picked while a search narrows the
-             rows. Every control is at least 48dp each way. -->
+             so the toolbar keeps the folder's name while a search narrows the rows. Every control is at least 48dp each way. -->
         <LinearLayout
             android:id="@+id/folderSearchBar"
             android:layout_width="match_parent"
@@ -153,7 +152,7 @@
                     android:text="@string/welcome_headline"
                     android:textAppearance="?attr/textAppearanceHeadlineSmall" />
 
-                <!-- Filled by MainActivity from WELCOME_BADGES, not declared nine times
+                <!-- Filled by MainActivity from WELCOME_BADGES, not declared three times
                      here, so adding a kind is one line in one place and the grid can
                      never disagree with the badges on the rows.
 

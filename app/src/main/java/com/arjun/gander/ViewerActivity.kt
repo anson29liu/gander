@@ -17,7 +17,6 @@ import android.os.Looper
 import android.print.PrintManager
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
-import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -46,9 +45,7 @@ import androidx.webkit.WebViewCompat
 import com.arjun.gander.FileKind.Companion.detect
 import com.google.android.material.appbar.MaterialToolbar
 import java.io.File
-import java.util.UUID
 import java.util.concurrent.Executors
-import kotlin.math.roundToInt
 
 open class ViewerActivity : AppCompatActivity() {
 
@@ -56,7 +53,7 @@ open class ViewerActivity : AppCompatActivity() {
         /** What goes from the menu when the page says its document could not be shown, or its renderer goes. */
         private val DOCUMENT_ONLY_ACTIONS = listOf(
             R.id.action_search, R.id.action_night_mode, R.id.action_print,
-            R.id.action_go_to_page, R.id.action_contents, R.id.action_text_size,
+            R.id.action_go_to_page, R.id.action_contents,
         )
 
         const val EXTRA_PATH = "path"
@@ -70,20 +67,7 @@ open class ViewerActivity : AppCompatActivity() {
          */
         fun shareableDir(context: Context): File = File(context.cacheDir, "shared").apply { mkdirs() }
 
-        /** The folders in [shareableDir] of the shared texts open now, each in a viewer of its own. */
-        private val sharedTextsOpen = mutableSetOf<String>()
-        private const val STATE_SHARED_TEXT = "shared_text"
         private const val STATE_COPY_SOURCE = "copy_source"
-        private const val STATE_ARCHIVE_FOLDER = "archive_folder"
-        private const val STATE_ARCHIVE_CODE_PAGE = "archive_code_page"
-        private const val STATE_SIMPLE_VIEW = "simple_view"
-        private const val STATE_AS_TEXT = "as_text"
-
-        /**
-         * Opens a PDF in the simple view whatever the WebView, so that a phone pdf.js runs on can
-         * show it. Read only by a debuggable build: see [pdfRouteHere].
-         */
-        const val EXTRA_SIMPLE_VIEW = "com.arjun.gander.SIMPLE_VIEW"
 
         /** The keys a WebView scrolls a document by. */
         private val SCROLL_KEYS = setOf(
@@ -103,15 +87,13 @@ open class ViewerActivity : AppCompatActivity() {
          * there, because each reads with Gander's access rather than the sender's:
          * - a file:// path or the path extra, anything Gander's own storage holds, such as
          *   the Recents file, or /dev/zero, which never ends;
-         * - its FileProvider, which covers the cache and the thumbnails of the reader's
-         *   documents in it;
-         * - ArchiveProvider, which reads whatever archive its URI names: a folder the reader
-         *   granted, or a file in Recents.
+         * - its FileProvider, which covers the cache.
          * And only a file opened from Gander's own screens goes into Recents, so another app
          * cannot plant an entry there under a name of its choosing.
          *
-         * Nothing would leave the phone either way, since nothing can, but another app has
-         * no business deciding what Gander shows.
+         * Documents never leave the phone: the only network use in the app is the manual
+         * update check in About, which no document can reach. Another app has no business
+         * deciding what Gander shows either way.
          */
         const val INTERNAL_VIEWER = "com.arjun.gander.InternalViewer"
     }
@@ -147,33 +129,8 @@ open class ViewerActivity : AppCompatActivity() {
      */
     private var underFloorCard = false
 
-    /** A video or a track, while one is on show. See [PlayerScreen]. Read by tests. */
-    internal var playerScreen: PlayerScreen? = null
-        private set
-
-    /** The list of what is in a zip, when this is one. */
-    private var archiveBrowser: ArchiveBrowser? = null
-
-    /** Where that list reads the archive; tests swap in one that runs inline. */
-    @androidx.annotation.VisibleForTesting
-    internal var archiveLoader: java.util.concurrent.Executor? = null
-
     /** The file the destination picker is currently open for. */
     private var copySource: Uri? = null
-
-    /** Whether the PDF on show asked for a password. See [PortMessage.Locked]. Read by tests. */
-    @androidx.annotation.VisibleForTesting
-    internal var printLocked = false
-        private set
-
-    /** Whether the reader asked for a PDF's simple view, which the viewer is rebuilt to show. */
-    private var simpleAsked = false
-
-    /** Whether the reader asked to see a Markdown file or a web page as text: see [setUpShowAsText]. */
-    private var asTextAsked = false
-
-    /** Whether the card on show has a button for the simple view, which asks over the channel. */
-    private var cardOffersSimple = false
 
     /** The box offering a tapped link's address, while it is up: see [offerAddress]. */
     private var linkOffer: AlertDialog? = null
@@ -187,20 +144,12 @@ open class ViewerActivity : AppCompatActivity() {
     /** Hands the file on show to another app, for that card's button. */
     private var openElsewhere: (() -> Unit)? = null
 
-    /** The simple view's renderer and the pages it serves, while a PDF is shown there. */
-    @Volatile
-    private var simplePdf: SimplePdf? = null
-
     /** The title bar over a document, which goes up out of sight as it is read. See [DocumentChrome]. Read by tests. */
     internal var documentChrome: DocumentChrome? = null
         private set
 
     /** The double tap of a document's pages or a picture in the WebView. See [DoubleTapZoom]. */
     private var doubleTapZoom: DoubleTapZoom? = null
-
-    /** The photos of the folder a photo was opened from, a swipe apart. Read by tests. */
-    internal val photoPager: PhotoPager?
-        get() = photos.photoPager
 
     private val createDocument = CreateTypedDocument()
 
@@ -214,28 +163,6 @@ open class ViewerActivity : AppCompatActivity() {
         if (dest != null && src != null) copier.copy(src, dest)
     }
 
-    /** A picture, or a folder's photos, with Rotate and Delete. See [FolderPhotos]. */
-    private val photos = FolderPhotos(this, object : FolderPhotos.Host {
-        override val readout get() = this@ViewerActivity.readout
-        override val nightChrome get() = this@ViewerActivity.nightChrome
-
-        override fun <T> offMain(then: (T) -> Unit, ask: (Context) -> T) = this@ViewerActivity.offMain(then, ask)
-
-        override fun touchExplorationOn() = this@ViewerActivity.touchExplorationOn()
-
-        override fun applySystemBarInsets(root: View) = padForSystemBars(root)
-
-        override fun showWeb(container: FrameLayout, uri: Uri, kind: FileKind, name: String, ext: String) =
-            this@ViewerActivity.showWeb(container, uri, kind, name, ext)
-
-        override fun dropWeb() = this@ViewerActivity.dropWeb()
-
-        override fun pointActionsAt(toolbar: MaterialToolbar, uri: Uri, name: String, ext: String, mime: String?) =
-            this@ViewerActivity.pointActionsAt(toolbar, uri, name, ext, mime)
-
-        override fun copying() = copier.saving
-    })
-
     /**
      * The picker outlives the activity if Android reclaims the process while it is
      * open, and the callback is handed the destination but never the source, so
@@ -244,13 +171,6 @@ open class ViewerActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_COPY_SOURCE, copySource?.toString())
-        outState.putString(STATE_SHARED_TEXT, sharedText?.parentFile?.name)
-        outState.putString(STATE_ARCHIVE_FOLDER, archiveBrowser?.folder)
-        outState.putString(STATE_ARCHIVE_CODE_PAGE, archiveBrowser?.codePage)
-        playerScreen?.save(outState)
-        outState.putBoolean(STATE_SIMPLE_VIEW, simpleAsked)
-        outState.putBoolean(STATE_AS_TEXT, asTextAsked)
-        photos.save(outState)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -260,22 +180,17 @@ open class ViewerActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, search.backCallback)
         // After the search bar's, so it is asked first: what it closes is over the whole page
         onBackPressedDispatcher.addCallback(this, coverBackCallback)
-        onBackPressedDispatcher.addCallback(this, photos.pickBackCallback)
         readout.indicator.setOnClickListener { readout.askForPage() }
 
         copySource = savedInstanceState?.getString(STATE_COPY_SOURCE)?.let(Uri::parse)
-        photos.restore(savedInstanceState)
-        simpleAsked = savedInstanceState?.getBoolean(STATE_SIMPLE_VIEW) == true
-        asTextAsked = savedInstanceState?.getBoolean(STATE_AS_TEXT) == true
 
         val toolbar = findViewById<MaterialToolbar>(R.id.toolbar)
-        // The cross it shows while photos are picked ends the picking, and the arrow leaves
-        toolbar.setNavigationOnClickListener { if (photos.picking) photos.stopPicking() else finish() }
+        toolbar.setNavigationOnClickListener { finish() }
         val container = findViewById<FrameLayout>(R.id.container)
 
-        // Files arrive via VIEW (data), the share sheet (EXTRA_STREAM), a plain path extra
-        // from Gander itself, or as shared text (EXTRA_TEXT). Who sent them decides which
-        // of those may be opened: see INTERNAL_VIEWER.
+        // Files arrive via VIEW (data), the share sheet (EXTRA_STREAM), or a plain path
+        // extra from Gander itself. Who sent them decides which of those may be opened:
+        // see INTERNAL_VIEWER.
         val fromGander = componentName.className == INTERNAL_VIEWER
         val handed = intent.data
             ?: IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
@@ -284,12 +199,7 @@ open class ViewerActivity : AppCompatActivity() {
             finish()
             return
         }
-        // A photo swiped to in a folder's photos is the one to show again, not the one opened
-        val swipedTo = FolderPhotos.swipedTo(savedInstanceState)
-            ?.takeIf { fromGander && handed != null && inSameTree(it, handed) }
-        // The shared-text file is written here, from text the sender handed over, so it
-        // is Gander's own URI but never one another app chose.
-        val uri = swipedTo ?: handed ?: sharedTextUri(savedInstanceState?.getString(STATE_SHARED_TEXT))
+        val uri = handed
         if (uri == null) {
             finish()
             return
@@ -302,10 +212,9 @@ open class ViewerActivity : AppCompatActivity() {
 
         // Picker selections carry a persistable grant, and a file in an added folder is kept
         // open by the folder's; both go in Recents. Anything else throws here and is skipped.
-        // A file inside a zip is kept out by name: nothing in a zip is written to the phone,
-        // and Recents is on the phone. Only from Gander's own screens: another app offering
-        // a persistable grant would otherwise get an entry, under a name of its choosing.
-        if (fromGander && uri.scheme == "content" && !ArchiveProvider.isEntry(this, uri)) {
+        // Only from Gander's own screens: another app offering a persistable grant would
+        // otherwise get an entry, under a name of its choosing.
+        if (fromGander && uri.scheme == "content") {
             runCatching {
                 if (!Recents.inAddedFolder(this, uri)) {
                     contentResolver.takePersistableUriPermission(
@@ -317,61 +226,18 @@ open class ViewerActivity : AppCompatActivity() {
         }
 
         fun show(kind: FileKind) {
-            when (kind) {
-                FileKind.IMAGE, FileKind.IMAGE_WEB -> {
-                    photos.floatOverPicture()
-                    when {
-                        fromGander && DocumentsContract.isTreeUri(uri) -> photos.showPhotos(container, uri, name, mime)
-                        kind == FileKind.IMAGE -> photos.showPicture(container, uri, name, ext)
-                        else -> showWeb(container, uri, kind, name, ext)
-                    }
-                }
-                FileKind.PLAYER -> playerScreen = PlayerScreen(
-                    this, nightChrome, ::touchExplorationOn, ::padForSystemBars, savedInstanceState,
-                    failed = { showWeb(container, uri, FileKind.UNSUPPORTED, name, ext) },
-                ).apply { show(container, uri, name, audio = FileKind.isAudio(ext, mime)) }
-                FileKind.ARCHIVE -> showArchive(container, uri, name, savedInstanceState)
-                else -> showWeb(container, uri, kind, name, ext)
-            }
+            showWeb(container, uri, kind, name, ext)
             search.setUp(toolbar, kind, pageSearches, underFloorCard)
             setUpActions(toolbar, kind, uri, name, ext, mime)
-            // A photo's folder is swiped through instead, and a zip's list has its own way back
-            if (fromGander && kind != FileKind.IMAGE && kind != FileKind.IMAGE_WEB && kind != FileKind.ARCHIVE) {
-                findNeighbours(toolbar, uri, kind)
-            }
+            if (fromGander) findNeighbours(toolbar, uri, kind)
             // A document that opens turned over opens with the parts around it dark as well
             if (loadedNight) nightChrome.show(true)
-            // What the simple view can't show, under the file's name
-            if (kind == FileKind.PDF_SIMPLE) {
-                val notesDrawn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM
-                toolbar.subtitle =
-                    getString(if (notesDrawn) R.string.simple_view_line_notes else R.string.simple_view_line)
-            }
         }
 
         val detected = detect(ext, mime)
-        setUpShowAsText(toolbar, detected)
-        if (detected.showsAsText && asTextAsked) {
-            toolbar.subtitle = getString(R.string.shown_as_text)
-            return show(FileKind.TEXT)
-        }
-        if (detected == FileKind.PDF) {
-            // A PDF bound for the simple view goes there once the file is found to be one it can be
-            // handed, and to the card saying pdf.js can't run here otherwise
-            if (pdfRouteHere() == PdfRoute.SIMPLE) {
-                return whetherWhole(uri) { whole -> show(if (whole) FileKind.PDF_SIMPLE else detected) }
-            }
-            // The card's button for it is offered on the same terms
-            if (pdfCardOffersSimple(engineHere(), webViewProviderIsLocked(), Build.VERSION.SDK_INT)) {
-                return whetherWhole(uri) { whole ->
-                    cardOffersSimple = whole
-                    show(detected)
-                }
-            }
-        }
-        // A file for the prose page may be Word's single-file XML, which only the Word page reads,
-        // whatever it is named or typed as, and a .dot may be a Graphviz graph, which opens as
-        // text (issue #58). See wordFileOpensAs.
+        // A file for the prose page may be Word's single-file XML, which only the Word page
+        // reads, whatever it is named or typed as, or a .pptx under the old name. See
+        // wordFileOpensAs.
         if (detected == FileKind.PROSE) {
             return offMain(::show) { app ->
                 runCatching {
@@ -379,48 +245,9 @@ open class ViewerActivity : AppCompatActivity() {
                 }.getOrNull() ?: detected
             }
         }
-        if (detected != FileKind.UNSUPPORTED) return show(detected)
-        // What neither the name nor the type places goes by its first bytes. One opened as text
-        // has a line under its name saying so. One that can't be read gets the card.
-        offMain({ kind: FileKind ->
-            if (kind == FileKind.TEXT) toolbar.subtitle = getString(R.string.unknown_shown_as_text)
-            show(kind)
-        }) { app ->
-            runCatching {
-                app.contentResolver.openInputStream(uri)?.use { unknownFileOpensAs(it, documentLength(app, uri)) }
-            }.getOrNull() ?: detected
-        }
-    }
-
-    /**
-     * Where a PDF goes on this phone: see [pdfRoute]. Asked before the WebView is made, so the
-     * engine is read from the user agent a WebView starts with, which is the one it keeps, since
-     * Gander never sets its own.
-     *
-     * A debuggable build also takes [EXTRA_SIMPLE_VIEW], so that the simple view can be checked
-     * on a phone pdf.js runs on, which is every phone a test is run on. Never on Android 8, where
-     * the renderer isn't walled off from Gander.
-     */
-    private fun pdfRouteHere(): PdfRoute {
-        val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-        if (debuggable && intent.getBooleanExtra(EXTRA_SIMPLE_VIEW, false) &&
-            PdfRenderClient.containedOn(Build.VERSION.SDK_INT)
-        ) return PdfRoute.SIMPLE
-        return pdfRoute(engineHere(), webViewProviderIsLocked(), Build.VERSION.SDK_INT, simpleAsked)
-    }
-
-    /** The engine's major version, as [pdfRouteHere] reads it before there is a WebView. */
-    private fun engineHere(): Int? =
-        webViewChromiumMajor(runCatching { WebSettings.getDefaultUserAgent(this) }.getOrNull())
-
-    /**
-     * Opens the PDF on show again in the simple view, when the reader asks for it on the card
-     * saying pdf.js can't run here. Rebuilt rather than swapped in place, because the search,
-     * night mode and print the viewer sets up around a page are decided by which view it is.
-     */
-    private fun askForSimpleView() {
-        simpleAsked = true
-        recreate()
+        // Anything that is not Word, Excel or PowerPoint gets the unsupported card,
+        // which offers to hand the file to another app.
+        show(detected)
     }
 
     /**
@@ -458,34 +285,6 @@ open class ViewerActivity : AppCompatActivity() {
     }
 
     /**
-     * Show as text, for a Markdown file or a web page: the text it is drawn from, in the text page,
-     * and back again. Rebuilt rather than swapped in place, as for the simple view, because the
-     * search, text size and print set up around a page are decided by which page it is. Left in
-     * the menu when the drawn page fails, since the text is then the way to read the file.
-     */
-    private fun setUpShowAsText(toolbar: MaterialToolbar, kind: FileKind) {
-        val item = toolbar.menu.findItem(R.id.action_show_as_text)
-        item.isVisible = kind.showsAsText
-        item.isChecked = asTextAsked
-        item.setOnMenuItemClickListener {
-            asTextAsked = !asTextAsked
-            recreate()
-            true
-        }
-    }
-
-    /**
-     * Tells [then] whether the file can be handed to the simple view's renderer, which is given
-     * a whole file opened for reading alone, the way [PdfRenderClient.open] checks it: not a file
-     * inside a zip, nor one its provider streams through a pipe.
-     */
-    private fun whetherWhole(uri: Uri, then: (Boolean) -> Unit) = offMain(then) { app ->
-        !ArchiveProvider.isEntry(app, uri) &&
-            runCatching { app.contentResolver.openFileDescriptor(uri, "r")?.use(mayHandOver) }
-                .getOrNull() == true
-    }
-
-    /**
      * Asks [ask] off the main thread and hands its answer to [then] on it, unless the viewer has
      * gone by then.
      */
@@ -501,8 +300,8 @@ open class ViewerActivity : AppCompatActivity() {
     }
 
     /**
-     * The title bar's actions: Night mode, Go to page, Contents, Text size, Rotate, Print,
-     * Share, Save a copy, Show in file manager and Delete.
+     * The title bar's actions: Night mode, Go to page, Contents, Print, Share, Save a
+     * copy and Show in file manager.
      */
     private fun setUpActions(
         toolbar: MaterialToolbar,
@@ -517,23 +316,14 @@ open class ViewerActivity : AppCompatActivity() {
             setOnMenuItemClickListener { readout.askForPage(); true }
         }
         readout.contentsItem = toolbar.menu.findItem(R.id.action_contents).apply {
-            // A PDF's, a Word document's or a book's, which its page sent: see ContentsList
+            // A Word document's headings, which its page sent: see ContentsList
             setOnMenuItemClickListener { readout.showContentsList(); true }
         }
-        readout.textSizeItem = toolbar.menu.findItem(R.id.action_text_size).apply {
-            setOnMenuItemClickListener { readout.askForTextSize(); true }
-            // Not over a card saying the WebView is too old, which has no text of the file's
-            isVisible = kind.sizesText && webView != null && !underFloorCard
-        }
-        photos.setUpRotate(toolbar)
-        setUpPrint(toolbar, kind, uri, name)
+        setUpPrint(toolbar, kind, name)
         pointActionsAt(toolbar, uri, name, ext, mime)
     }
 
-    /**
-     * Share, Save a copy, Show in file manager and Delete, for the file on show, which a swipe
-     * through a folder's photos changes.
-     */
+    /** Share, Save a copy and Show in file manager, for the file on show. */
     private fun pointActionsAt(toolbar: MaterialToolbar, uri: Uri, name: String, ext: String, mime: String?) {
         toolbar.menu.findItem(R.id.action_share).setOnMenuItemClickListener {
             shareFile(uri, ext, mime)
@@ -562,15 +352,13 @@ open class ViewerActivity : AppCompatActivity() {
                 true
             }
         }
-
-        photos.pointAt(toolbar, uri)
     }
 
     private fun inFront() = !isFinishing && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
     /**
-     * Turning a document's pages over for reading in the dark: a PDF's since issue #19,
-     * a Word document's since #47, and a .doc, .odt or .rtf's on the prose page.
+     * Turning a document's pages over for reading in the dark: a Word document's, a
+     * legacy .doc or .ppt's on the prose page, and a spreadsheet's.
      *
      * Only where the page is handed the message port, see [PageChannel.handedTo], since that is the
      * whole of how it is told. Without it a document still opens in the right mode from the
@@ -599,7 +387,7 @@ open class ViewerActivity : AppCompatActivity() {
     }
 
     /** Print, through Android's own print screen. Issue #45. */
-    private fun setUpPrint(toolbar: MaterialToolbar, kind: FileKind, uri: Uri, name: String) {
+    private fun setUpPrint(toolbar: MaterialToolbar, kind: FileKind, name: String) {
         val item = toolbar.menu.findItem(R.id.action_print)
         val route = printRoute(kind)
         // A card saying the WebView is too old or isn't there has no document on it to print
@@ -610,21 +398,14 @@ open class ViewerActivity : AppCompatActivity() {
         }
         item.isVisible = true
         item.setOnMenuItemClickListener {
-            print(route, uri, name)
+            print(name)
             true
         }
     }
 
-    private fun print(route: PrintRoute, uri: Uri, name: String) {
-        if (route == PrintRoute.FILE && printLocked) {
-            Toast.makeText(this, R.string.print_locked, Toast.LENGTH_LONG).show()
-            return
-        }
+    private fun print(name: String) {
         val job = printJobName(name)
-        val adapter = when (route) {
-            PrintRoute.FILE -> PdfPrintAdapter(contentResolver, uri, job)
-            PrintRoute.PAGE -> webView?.createPrintDocumentAdapter(job)
-        }
+        val adapter = webView?.createPrintDocumentAdapter(job)
         val started = adapter != null && runCatching {
             checkNotNull(getSystemService(PrintManager::class.java)).print(job, adapter, null)
         }.isSuccess
@@ -633,8 +414,7 @@ open class ViewerActivity : AppCompatActivity() {
 
     /**
      * Next file and Previous file, once the folder has been read, for a file from a folder added
-     * in Gander. Issue #87. A document gets them in the menu, greyed at either end of the folder,
-     * and a video or a track gets the player's own buttons. Nothing is offered for a file alone
+     * in Gander. Greyed at either end of the folder. Nothing is offered for a file alone
      * in its folder, or one another app opened, which comes without its folder.
      */
     private fun findNeighbours(toolbar: MaterialToolbar, uri: Uri, kind: FileKind) {
@@ -644,10 +424,6 @@ open class ViewerActivity : AppCompatActivity() {
             if (found == null || !found.any) return@offMain
             val back = found.previous?.let { doc -> { stepTo(uri, doc, forward = false) } }
             val on = found.next?.let { doc -> { stepTo(uri, doc, forward = true) } }
-            if (kind == FileKind.PLAYER) {
-                playerScreen?.stepsTo(back, on)
-                return@offMain
-            }
             for ((id, go) in listOf(R.id.action_next_file to on, R.id.action_previous_file to back)) {
                 toolbar.menu.findItem(id)?.apply {
                     isVisible = true
@@ -689,7 +465,7 @@ open class ViewerActivity : AppCompatActivity() {
 
     /**
      * What the page's card says the document could not be shown: Search, Night mode, Print, Go to
-     * page, Contents and Text size go, as they do when the renderer goes, since each would act on a
+     * page and Contents go, as they do when the renderer goes, since each would act on a
      * document that is not there. Share, Save a copy and Show in file manager stay, as the file
      * itself is still there to hand on.
      */
@@ -749,9 +525,8 @@ open class ViewerActivity : AppCompatActivity() {
             .setType(mime ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*")
             .putExtra(Intent.EXTRA_STREAM, shareUri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        // Not to Gander itself, as the home screen's share is not: a file from a zip or
-        // the shared-text file would be turned away at the door (see INTERNAL_VIEWER),
-        // which looks like a crash, and any other file is already open right here.
+        // Not to Gander itself, as the home screen's share is not: the file is already
+        // open right here.
         val chooser = Intent.createChooser(send, getString(R.string.share_file))
             .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(this, ViewerActivity::class.java)))
         // Some Android versions refuse to delegate a tree-derived grant and
@@ -809,8 +584,7 @@ open class ViewerActivity : AppCompatActivity() {
     private var loadedNight = false
 
     /**
-     * Back while a book's page has something for it to do first: the place the reader was at
-     * before a link took them to a note. And while a sheet has a cell selected, whose bar Back puts away before it leaves.
+     * Back while a sheet has a cell selected, whose bar Back puts away before it leaves.
      * The page says when there is: see [PortMessage.Covered].
      *
      * Switched off as it fires rather than on the page's word that the thing has closed, so
@@ -824,9 +598,8 @@ open class ViewerActivity : AppCompatActivity() {
     }
 
     /**
-     * Where a document's length and a PDF's page are looked up before the page loads, which
-     * means asking its provider and, for the page, reading the start of the file, and where a
-     * WebP or PNG is read for whether it moves. Tests swap in one that runs inline.
+     * Where a document's length is looked up before the page loads, which means asking
+     * its provider. Tests swap in one that runs inline.
      */
     @androidx.annotation.VisibleForTesting
     internal var documentLoader: java.util.concurrent.Executor? = null
@@ -877,10 +650,7 @@ open class ViewerActivity : AppCompatActivity() {
             // page saying so is its document talking, and is not given a
             // readout to write in.
             is PortMessage.Page -> if (kind.paged) {
-                if (readout.pageTotal == 0) {
-                    readout.goToPageItem?.isVisible = !readout.book
-                    readout.textSizeItem?.isVisible = readout.book
-                }
+                if (readout.pageTotal == 0) readout.goToPageItem?.isVisible = true
                 readout.pageAt = said.n
                 readout.pageTotal = said.of
                 readout.showContentsItem()
@@ -889,9 +659,8 @@ open class ViewerActivity : AppCompatActivity() {
             }
             is PortMessage.SearchCount ->
                 search.counted(said.at, said.total, said.done)
-            PortMessage.Locked -> if (kind == FileKind.PDF) printLocked = true
-            // A book's place, or where in any document that counts no pages the reader is
-            is PortMessage.Place -> if (readout.book || readout.spotKept) {
+            // Where in a document that counts no pages the reader is
+            is PortMessage.Place -> if (readout.spotKept) {
                 readout.docPlace = Positions.Place(said.chapter, said.past)
                 // The page works its place out once it has stopped moving, and
                 // that may be after the viewer has left the screen and saved
@@ -899,22 +668,14 @@ open class ViewerActivity : AppCompatActivity() {
                     readout.save()
                 }
             }
-            // A book's place to go back to, or a sheet's selected cell
+            // A sheet's selected cell
             is PortMessage.Covered ->
-                if (readout.book || kind == FileKind.XLSX) coverBackCallback.isEnabled = said.on
-            is PortMessage.Reflows -> if (readout.book) {
-                readout.bookReflows = said.on
-                readout.applyTextSize()
-            }
-            // A PDF's outline, a Word document's headings or a book's own list
-            is PortMessage.Contents -> if (kind == FileKind.PDF || kind == FileKind.DOCX || readout.book) {
+                if (kind == FileKind.XLSX) coverBackCallback.isEnabled = said.on
+            // A Word document's headings
+            is PortMessage.Contents -> if (kind == FileKind.DOCX) {
                 readout.listedContents = said.entries
                 readout.showContentsItem()
             }
-            // Only the card that has the button may ask
-            PortMessage.SimpleView -> if (kind == FileKind.PDF && cardOffersSimple) askForSimpleView()
-            // Only a PDF shrinks its pages, and zooms its own double tap while they are
-            is PortMessage.Shrunk -> if (kind == FileKind.PDF) doubleTapZoom?.leftToPage = said.on
             PortMessage.Failed -> onDocumentFailed()
             // The outline of a PowerPoint 97-2003 file has the button too. The prose page runs no
             // script of the file's, so only Gander's own code there can have said "outline"
@@ -932,40 +693,6 @@ open class ViewerActivity : AppCompatActivity() {
         search.forgetCount()
     }
 
-    /** The file shared text was written to, which goes when the viewer closes. */
-    private var sharedText: File? = null
-
-    /**
-     * Shared plain text becomes a temp file shown in the text viewer. In a folder of its own, since
-     * two texts can be open at once, each to be shared on or saved from its own viewer. [before] is
-     * the folder it had when the viewer was made before, which a save under way may still name.
-     */
-    private fun sharedTextUri(before: String?): Uri? {
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return null
-        return runCatching {
-            val shared = shareableDir(this)
-            val own = before ?: UUID.randomUUID().toString()
-            sharedTextsOpen += own
-            // A viewer Android ended without closing leaves its text behind. One it brings back
-            // writes its own again.
-            shared.listFiles { it.isDirectory && it.name !in sharedTextsOpen }?.forEach { it.deleteRecursively() }
-            val f = File(File(shared, own).apply { mkdirs() }, "shared-text.txt")
-            f.writeText(text)
-            sharedText = f
-            Uri.fromFile(f)
-        }.getOrNull()
-    }
-
-    /**
-     * What the exported viewer takes from another app: a content URI on somebody else's
-     * provider, read with the grant that came with it. Never a path, and never one of
-     * Gander's own providers, all of which are named under its package and read with
-     * Gander's access rather than the sender's. Read the way Android reads it to find the
-     * provider: the authority decoded, and whatever is before its last @ left off.
-     * content://0@... names the same provider, the 0 being the phone's own user, and so
-     * does the same with the @ written as %40, whose host is not the provider's, since the
-     * host is split out of the authority as written.
-     */
     private fun mayOpenFromOutside(uri: Uri): Boolean {
         val authority = uri.authority?.substringAfterLast('@') ?: return false
         return uri.scheme == "content" &&
@@ -985,25 +712,6 @@ open class ViewerActivity : AppCompatActivity() {
             }
         }
         return uri.lastPathSegment?.substringAfterLast('/') ?: "file"
-    }
-
-    /** A zip, listed rather than drawn. See [ArchiveBrowser]. */
-    private fun showArchive(container: FrameLayout, uri: Uri, name: String, state: Bundle?) {
-        val browser = ArchiveBrowser(
-            activity = this,
-            toolbar = findViewById(R.id.toolbar),
-            // The bar under the toolbar that a save reports on, doing the same job for the
-            // list that the home screen's does for a folder
-            progress = findViewById(R.id.saveProgress),
-            saving = { copier.saving },
-            archive = uri,
-            archiveName = name,
-            restoredFolder = state?.getString(STATE_ARCHIVE_FOLDER),
-            restoredCodePage = state?.getString(STATE_ARCHIVE_CODE_PAGE),
-            loader = archiveLoader ?: java.util.concurrent.Executors.newSingleThreadExecutor(),
-        )
-        archiveBrowser = browser
-        browser.attach(container)
     }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
@@ -1031,63 +739,29 @@ open class ViewerActivity : AppCompatActivity() {
             loadWithOverviewMode = true
             allowFileAccess = false
             allowContentAccess = false
+            // Explicitly off, not merely by platform default: a file: page must never
+            // reach other files, and no origin may read another's. Gander Office holds
+            // the INTERNET permission for its manual update check, so the document
+            // sandbox is stated in full here rather than inherited.
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
+            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             /*
-             * WebView's own floor on rendered text, which is 8 and is not neutral here.
-             *
-             * It exists so that a web page cannot make body text unreadably small. A
-             * document is not a web page: its type sizes are the author's, the reader
-             * can pinch, and a floor silently rewrites the smallest of them.
-             *
-             * For the PDF viewer it is worse than cosmetic, because pdf.js measures it.
-             * TextLayer renders a 1px probe and reads back its height, then, finding 8,
-             * lays every text span out at eight times the size it wants and scales it
-             * back down by 1/8 so the words still land on the picture. That worked, and
-             * it left every span in the selection layer with a layout box eight times
-             * the glyphs it covers. Chromium's touch selection then resolved a drag to
-             * the layer rather than to the words in it, and a selection dragged with a
-             * finger stopped tracking: 584 of 600 moves in a row landing in the same
-             * place, which is issue #22.
-             *
-             * At 1 the probe reads 1, pdf.js skips the compensation, and a span's box
-             * is the size of its own text again. Measured against pdf.js's own viewer
-             * in Chrome, which reads 1 because Chrome has no such floor, and which
-             * tracks a finger correctly.
-             *
-             * Lowered only where something was measured going wrong: for a PDF, and below
-             * for a sheet and a book. The floor rewrites the Word and slide viewers' small
-             * type too, but nothing has been seen to go wrong there.
-             *
-             * A sheet as well, for its smallest type. It measures text on a canvas, which no
-             * floor reaches, to tell what fits a cell, and 5 point text drawn at the floor's 8 px
-             * came out a fifth wider than measured, spilling where Excel's fits. Its zoom is CSS
-             * zoom, which the floor leaves alone.
+             * WebView's own floor on rendered text, which is 8 and is not neutral for a
+             * sheet: it measures text on a canvas, which no floor reaches, to tell what
+             * fits a cell, and 5 point text drawn at the floor's 8 px came out a fifth
+             * wider than measured, spilling where Excel's fits. Its zoom is CSS zoom,
+             * which the floor leaves alone.
              */
-            if (kind == FileKind.PDF || kind == FileKind.XLSX) minimumFontSize = 1
-            /*
-             * A book for another reason, and measured too. Its page writes its own words
-             * smaller as the reader's text size goes up, so that the zoom brings them back
-             * to the size the phone asks for: 15 px is written as 6 at 250%. The floor made
-             * that 8, and the strip over a chapter came out at 20 px where 15 was meant.
-             * Only this floor is lowered. The other still holds at 8 every size a book
-             * gives in ems or percent, which is how books give them, and is set here to
-             * what it starts at so that the two can be read side by side.
-             */
-            if (kind == FileKind.EPUB) {
-                minimumFontSize = 1
-                minimumLogicalFontSize = 8
-            }
+            if (kind == FileKind.XLSX) minimumFontSize = 1
             readout.phoneTextZoom = textZoom
             // A sheet takes the phone's text size as the zoom it opens at, cells and all, rather
             // than as larger letters in columns the file sized for smaller ones: see the URL below
             if (kind == FileKind.XLSX) textZoom = 100
         }
-        readout.book = kind == FileKind.EPUB
         readout.spotKept = kind.keepsSpot
-        if (readout.book || kind.sizesText) readout.applyTextSize()
-        if (readout.book) {
-            // Its readout is no page number, so a tap on it has no page to ask for
-            readout.indicator.isClickable = false
-        }
 
         // Cookies go for the same reason as DOM storage. Nothing here ever sets one, since
         // every response comes from this app, so the jar could only hold what a document's
@@ -1106,9 +780,7 @@ open class ViewerActivity : AppCompatActivity() {
             WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
                 .build(),
-            uri, kind, documentMime(ext),
-            openedIn = intent.getStringExtra(EXTRA_FOLDER),
-            simplePdf = { simplePdf },
+            uri, documentMime(ext),
         )
 
         web.webViewClient = object : WebViewClientCompat() {
@@ -1116,12 +788,6 @@ open class ViewerActivity : AppCompatActivity() {
                 // The viewers that search from inside the page need a way to answer, and a
                 // paged document a way to report its pages and hear night mode
                 if (PageChannel.handedTo(kind, pageSearches)) openChannel(view, kind)
-                // The unknown-format card's View as text turns the page into the text page, which
-                // the WebView's own find searches. Only a page served from Gander's own address.
-                if (kind == FileKind.UNSUPPORTED && webView === view) {
-                    val text = url.toUri().let { it.host == ASSET_HOST && it.path?.endsWith("/text.html") == true }
-                    findViewById<MaterialToolbar>(R.id.toolbar).menu.findItem(R.id.action_search)?.isVisible = text
-                }
             }
 
             /**
@@ -1168,7 +834,7 @@ open class ViewerActivity : AppCompatActivity() {
 
         // A document gets its title bar out of the way while it is read. Only a document's page
         // is given the channel, which is how it is told what room to leave the bar at its top, so
-        // a picture, a model and a card keep the bar above them.
+        // a card keeps the bar above it.
         val floor = webViewFloorParamsFor(kind, web.settings.userAgentString)
         underFloorCard = floor.isNotEmpty()
         // A page handed the channel only to say where the reader is (keepsSpot), on an engine too
@@ -1183,23 +849,10 @@ open class ViewerActivity : AppCompatActivity() {
         }
         // Only where the page turns the WebView's own double tap off, or both would zoom
         doubleTapZoom = if (kind.zoomedOnDoubleTap) DoubleTapZoom(this, web) else null
-        // A tap on a picture hides the title bar and the phone's bars, and the next brings them
-        // back, once no second tap has followed to make a double tap
-        val pictureTaps = if (kind == FileKind.IMAGE_WEB) {
-            GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                    photos.tapped()
-                    return false
-                }
-            })
-        } else {
-            null
-        }
         // Not consumed: the document still takes every touch
         web.setOnTouchListener { _, event ->
             documentChrome?.touched(event)
             doubleTapZoom?.touched(event)
-            pictureTaps?.onTouchEvent(event)
             false
         }
 
@@ -1213,33 +866,17 @@ open class ViewerActivity : AppCompatActivity() {
         fastScroll.setUp(web, kind)
 
         container.addView(web, matchParent())
-        if (kind == FileKind.PDF_SIMPLE) {
-            simplePdf = SimplePdf(
-                this, uri,
-                inFront = { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) },
-                locked = { printLocked = true },
-                // The page is pictures the renderer draws, so it goes with the renderer
-                gone = { crashed -> if (webView === web) dropPage(container, crashed) },
-            ).apply { start() }
-        }
         // Out on the URL rather than over the port, so a page opens already turned over
         // instead of drawing itself white and then again. It is also the only route that
         // survives process death and the recreate() in showRendererGone, neither of which
         // leaves a port to send anything down.
         val night = if (kind.turnsOver && Settings.night(this)) 1 else 0
         loadedNight = night == 1
-        // The page a PDF or a Word document was left at, or the place a book or any other
-        // document was, goes the same way, for the same two reasons and one more: a document
-        // that opened at the top and then jumped would spend its opening drawing a page nobody
-        // asked to see. Issues #25 and #92. Never for a file inside a zip: the position is
-        // filed on the phone under a fingerprint of the file, nothing in a zip is written to
-        // the phone, and one under a password would leave a fingerprint of what the password
-        // was keeping. A PDF's two views file it under the same fingerprint, so the page left
-        // in one is the page the other opens at.
-        val keepsPosition =
-            (kind == FileKind.PDF || kind == FileKind.PDF_SIMPLE || kind == FileKind.EPUB ||
-                kind == FileKind.DOCX || kind.keepsSpot) &&
-                !ArchiveProvider.isEntry(this, uri)
+        // The page a Word document was left at, or the place any other Office document
+        // was, goes the same way, for the same two reasons and one more: a document
+        // that opened at the top and then jumped would spend its opening drawing a page
+        // nobody asked to see.
+        val keepsPosition = kind == FileKind.DOCX || kind.keepsSpot
         readout.positionKey = null
         readout.docPlace = null
 
@@ -1257,11 +894,9 @@ open class ViewerActivity : AppCompatActivity() {
             val ranged = if (useRanges(total)) 1 else 0
             // The length goes on the URL too, when the provider gave one, because the
             // Content-Length a page sees is not ours. The WebView adds one of its own,
-            // made from what the stream has to hand when it starts, which for a file
-            // coming out of a zip through a pipe is nothing: a 1 KB model inside a zip
-            // arrived saying it was 0 bytes long. model.js reads it from here instead.
-            // Never 0, which is as likely to be a provider that could not tell as a file
-            // that is empty, and an empty one says so anyway when there is nothing to read.
+            // made from what the stream has to hand when it starts. Never 0, which is as
+            // likely to be a provider that could not tell as a file that is empty, and an
+            // empty one says so anyway when there is nothing to read.
             web.loadUrl(
                 "https://$ASSET_HOST/assets/viewer/${kind.page}" +
                     "?name=${Uri.encode(name)}&ext=${Uri.encode(ext)}&ranged=$ranged" +
@@ -1269,15 +904,12 @@ open class ViewerActivity : AppCompatActivity() {
                     "&night=$night" +
                     (if (resumeAt > 1) "&resume=$resumeAt" else "") +
                     (placeAt?.let { "&at=${it.chapter}.${it.past}" } ?: "") +
-                    // The zoom the phone itself asks for, which a book's page keeps its
-                    // own words at whatever size the reader gives the book's, and a sheet
-                    // opens zoomed to
-                    (if (kind == FileKind.EPUB || kind == FileKind.XLSX) "&type=${readout.phoneTextZoom}" else "") +
+                    // The zoom the phone itself asks for, which a sheet opens zoomed to
+                    (if (kind == FileKind.XLSX) "&type=${readout.phoneTextZoom}" else "") +
                     // The room to leave at the top for the title bar floating over it, and at the
                     // foot for the phone's navigation bar
                     (documentChrome?.let { "&top=${it.heightDp()}&foot=${it.footDp()}" } ?: "") +
-                    floor +
-                    (if (cardOffersSimple) "&simple=1" else "")
+                    floor
             )
         }) { app ->
             val total = documentLength(app, uri)
@@ -1286,9 +918,8 @@ open class ViewerActivity : AppCompatActivity() {
             } else {
                 null
             }
-            // A book reopens at its place, which is finer than the page it also files, and the
-            // documents that count no pages at the place they give
-            val byPlace = kind == FileKind.EPUB || kind.keepsSpot
+            // The documents that count no pages reopen at the place they give
+            val byPlace = kind.keepsSpot
             Opening(
                 total, key,
                 placeAt = if (byPlace) key?.let { Positions.place(app, it) } else null,
@@ -1298,21 +929,19 @@ open class ViewerActivity : AppCompatActivity() {
     }
 
     /**
-     * The key a document's position is filed under, given the fingerprint of its bytes. A PDF's
-     * and a book's are the fingerprint alone, as they always were. Every other kind adds its
-     * own name, since one file can open in two of them, a Markdown file as itself and as text
-     * with Show as text, and a place counted in one is not a place in the other.
+     * The key a document's position is filed under, given the fingerprint of its bytes.
+     * The kind's name is part of it, since one file can open in two of them, a .doc as
+     * prose and as a Word document, and a place counted in one is not a place in the other.
      */
     private fun positionKeyFor(kind: FileKind, fingerprint: String): String =
-        if (kind == FileKind.PDF || kind == FileKind.PDF_SIMPLE || kind == FileKind.EPUB) fingerprint
-        else "$fingerprint.${kind.name.lowercase()}"
+        "$fingerprint.${kind.name.lowercase()}"
 
     /** What a document's page is told before it loads that has to be asked of its provider: see [showWeb]. */
     private data class Opening(val total: Long, val key: String?, val placeAt: Positions.Place?, val resumeAt: Int)
 
     /**
      * Takes the WebView away, which can no longer show its document, and puts the card saying so
-     * in its place: its renderer has gone, or the simple view's has.
+     * in its place: its renderer has gone.
      */
     private fun dropPage(container: FrameLayout, didCrash: Boolean) {
         if (webView == null) return
@@ -1320,7 +949,7 @@ open class ViewerActivity : AppCompatActivity() {
         showRendererGone(container, didCrash)
     }
 
-    /** Takes the WebView out and lets it go: its renderer has gone, or a swipe took its picture off screen. */
+    /** Takes the WebView out and lets it go: its renderer has gone. */
     private fun dropWeb() {
         val view = webView ?: return
         // A zoom still on its way would go on calling a WebView that has gone
@@ -1339,29 +968,20 @@ open class ViewerActivity : AppCompatActivity() {
      * cannot answer findAllAsync; going through onCreate again rebuilds both together.
      */
     private fun showRendererGone(container: FrameLayout, didCrash: Boolean) {
-        // The simple view's renderer goes with the page it drew for
-        simplePdf?.close()
-        simplePdf = null
-        // Both search surfaces go until there is something to search again, and for
-        // PDF so does the channel: its far end was in the renderer that just died, so
-        // it can neither be asked anything nor answer. The activity restarts to get a
-        // working one, which is where a new channel comes from.
+        // Both search surfaces go until there is something to search again, and so
+        // does the channel: its far end was in the renderer that just died, so it can
+        // neither be asked anything nor answer. The activity restarts to get a working
+        // one, which is where a new channel comes from.
         search.close()
         // Kept before it is forgotten, so Reload comes back to this page rather than the top.
         readout.save()
         val goneBar = findViewById<MaterialToolbar>(R.id.toolbar)
-        // Delete goes, whose photos were in the page that has gone, with the picking of several.
-        // Ahead of the readout, since ending the picking says again which photo is on screen.
-        photos.pageGone(goneBar.menu)
         // Night mode goes with the search item: the channel both of them speak over is
         // closed below, so leaving either on screen offers a control that does nothing, and
         // night mode would go on rewriting the stored preference at a port nothing hears.
-        // A book's two speak to the page that has gone as well: Contents would do nothing,
-        // and Text size would change the stored size with nothing on screen to show for it.
-        // And Print has no document to print until Reload brings it back.
+        // Contents would do nothing either, and Print has no document to print until
+        // Reload brings it back.
         takeDocumentControls()
-        // The line under an unknown file's name says how the page was shown, and the page is
-        // gone. Reload reads the file's first bytes again and writes it back. Issue #51.
         goneBar.subtitle = null
         readout.listedContents = emptyList()
         // The page can no longer answer Back either
@@ -1370,8 +990,6 @@ open class ViewerActivity : AppCompatActivity() {
         // Back above the card, which has nothing to scroll that would bring back a bar gone out of sight
         documentChrome?.land()
         documentChrome = null
-        // And a picture's, whose dark strip would be left under the title bar in the card's colours
-        photos.landPicture()
 
         // The card is the app's rather than the document's, so the parts around it go back to
         // the phone's colours along with the page that was dark
@@ -1431,8 +1049,7 @@ open class ViewerActivity : AppCompatActivity() {
 
     /**
      * The tap highlight goes as the viewer leaves, for the reason MainActivity.onPause gives: a
-     * back swipe shows the frame drawn on the way out, and a zip's list, drawn with the home
-     * screen's rows, came back with the file just opened still lit.
+     * back swipe shows the frame drawn on the way out.
      */
     override fun onPause() {
         super.onPause()
@@ -1442,7 +1059,6 @@ open class ViewerActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        playerScreen?.videoChrome?.focusChanged(hasFocus)
         documentChrome?.focusChanged(hasFocus)
     }
 
@@ -1459,48 +1075,15 @@ open class ViewerActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    override fun onStart() {
-        super.onStart()
-        playerScreen?.started()
-        // Delete for good is set in a folder's menu, which may have been changed while this was behind it
-        findViewById<MaterialToolbar>(R.id.toolbar)?.menu?.findItem(R.id.action_delete)?.showDelete(this)
-    }
-
-    /** A track may play on with the screen off: see [PlayerScreen.stopped]. */
     override fun onStop() {
-        playerScreen?.stopped()
         readout.save()
         super.onStop()
     }
 
     override fun onDestroy() {
-        playerScreen?.release()
         doubleTapZoom?.cancel()
         webView?.destroy()
         webView = null
-        simplePdf?.close()
-        simplePdf = null
-        // Written again from the intent whenever the viewer is made again, so only a closing one
-        // takes it away
-        sharedText?.parentFile?.let {
-            sharedTextsOpen -= it.name
-            if (isFinishing) it.deleteRecursively()
-        }
         super.onDestroy()
     }
 }
-
-/**
- * The text zoom a book's WebView is given: [phone] is the zoom it came with, [chosen] the
- * reader's size as a percentage of that, and [reflows] whether the chapter on screen is one
- * that takes either. See [PageReadout.applyTextSize].
- */
-internal fun readerTextZoom(phone: Int, chosen: Int, reflows: Boolean): Int =
-    if (reflows) phone * chosen / 100 else 100
-
-/**
- * How far through a book the reader is, from the stretch of it on screen and how many there
- * are: nothing at the first, all of it at the last, which is the foot of its last chapter.
- */
-internal fun bookPercent(at: Int, total: Int): Int =
-    if (total < 2) 100 else ((at - 1) * 100f / (total - 1)).roundToInt().coerceIn(0, 100)

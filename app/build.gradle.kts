@@ -9,13 +9,16 @@ plugins {
 android {
     namespace = "com.arjun.gander"
     compileSdk = 36
+    // Pinned so a machine with only the current build tools installed builds
+    // without AGP trying to download its default revision.
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "com.arjun.gander"
+        applicationId = "io.github.anson29liu.ganderoffice"
         minSdk = 26
         targetSdk = 36
-        versionCode = 53
-        versionName = "2.16"
+        versionCode = 54
+        versionName = "2.16-office.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // A device test that hangs blocks the whole nightly run behind it, and
@@ -24,23 +27,23 @@ android {
         testInstrumentationRunnerArguments["timeout_msec"] = "180000"
     }
 
-    // The release keystore is intentionally not in the repo. Contributors without
-    // it get an unsigned release build; debug builds always work.
-    //
-    // The password is read from GANDER_STORE_PASSWORD / GANDER_KEY_PASSWORD, which
-    // belong in ~/.gradle/gradle.properties rather than here, because this file is
-    // public and a password committed to it is a password published. The fallback
-    // is the throwaway one the README tells contributors to generate their own key
-    // with, so cloning and building keeps working with no configuration at all.
-    val releaseKeystore = rootProject.file("keystore/gander.jks")
-    if (releaseKeystore.exists()) {
-        val storePass = (findProperty("GANDER_STORE_PASSWORD") as String?) ?: "gander-local"
-        val keyPass = (findProperty("GANDER_KEY_PASSWORD") as String?) ?: storePass
+    // The fork's release keystore is intentionally not in the repo, and neither is
+    // any password for it: both live only with the maintainer, backed up outside
+    // GitHub (losing them means no future build can update an installed copy).
+    // Without keystore/gander-office.jks and GANDER_OFFICE_STORE_PASSWORD /
+    // GANDER_OFFICE_KEY_PASSWORD in ~/.gradle/gradle.properties, the release build
+    // is unsigned and debug builds still work. There is deliberately no fallback
+    // password: a password committed to this public file is a password published,
+    // and a throwaway one would silently sign a release nobody can update.
+    val releaseKeystore = rootProject.file("keystore/gander-office.jks")
+    val storePass = findProperty("GANDER_OFFICE_STORE_PASSWORD") as String?
+    if (releaseKeystore.exists() && storePass != null) {
+        val keyPass = (findProperty("GANDER_OFFICE_KEY_PASSWORD") as String?) ?: storePass
         signingConfigs {
             create("release") {
                 storeFile = releaseKeystore
                 storePassword = storePass
-                keyAlias = "gander"
+                keyAlias = "gander-office"
                 keyPassword = keyPass
             }
         }
@@ -61,15 +64,16 @@ android {
             signingConfig = signingConfigs.findByName("release")
         }
         debug {
-            // So a debug build installs alongside an existing release install rather
-            // than being refused for having a different signing key, which would
-            // otherwise mean uninstalling and losing recents and folder grants.
-            applicationIdSuffix = ".debug"
+            // No applicationId suffix, unlike upstream: the fork's applicationId
+            // already installs alongside upstream Gander, and a suffix would make
+            // a debug APK report a different applicationId from the one this fork
+            // publishes and updates. A debug build therefore cannot sit beside a
+            // release build of Gander Office itself; that is the trade taken.
         }
     }
 
-    // No per-ABI split: with PDF rendering moved off Pdfium the app ships no native
-    // code at all, so one APK serves every architecture.
+    // No per-ABI split: the app ships no native code, so one APK serves every
+    // architecture.
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -84,9 +88,8 @@ android {
     }
 
     buildFeatures {
-        // IPdfRenderer.aidl is how Gander talks to the isolated PDF renderer, and AGP 8
-        // builds no AIDL unless asked.
-        aidl = true
+        // No AIDL: the isolated PDF renderer it served is not in this fork.
+        aidl = false
     }
 
     // AGP signs an encrypted list of the dependencies into the APK, which only Google can read and
@@ -147,9 +150,7 @@ android {
                     rootProject.file("tests/fixtures/range-cases.json"),
                 ).withPropertyName("filesReadOffDisk")
                 // Every test class shares one JVM, and Gradle gives it 512 MB unless told
-                // otherwise. ZipReaderTest builds a 200,001-entry zip, and run near the end
-                // of the suite it found that heap nearly full: out of memory in two of three
-                // full runs on 2026-10-01, where on its own it takes half a second.
+                // otherwise; the Robolectric tests together want more than that.
                 test.maxHeapSize = "1g"
             }
         }
@@ -167,16 +168,23 @@ android {
     }
 }
 
-// Requesting nothing is the whole promise, but permissions arrive transitively: Media3 contributes
-// ACCESS_NETWORK_STATE, stripped in the manifest. Naming one permission there does not stop the next
-// dependency bump adding another, and that would surface in the store listing rather than the build.
-// So assert the invariant on the merged manifest instead of trusting the strip.
+// The promise is narrow and named: documents are read offline, and the only network
+// use is the manual update check in About. Permissions also arrive transitively, and
+// naming the two we mean in the manifest does not stop the next dependency bump adding
+// a third that would surface in the install prompt rather than the build. So assert
+// the invariant on the merged manifest instead of trusting the manifest alone.
 //
-// Held as suffixes on the variant's own applicationId, since a debug build carries
-// one and would otherwise fail against a hardcoded package name.
+// Exact names, not suffixes: INTERNET and REQUEST_INSTALL_PACKAGES are the whole
+// allowance, each for the update module and nothing else. The dynamic-receiver
+// permission androidx.core declares is signature level, self-granted and never shown
+// to the user, so it is allowed by its suffix on the variant's applicationId.
+val permissionAllowlist = setOf(
+    // The manual update check: ask GitHub for the latest release, download its APK.
+    "android.permission.INTERNET",
+    // Handing that APK, once its SHA-256 verifies, to the system installer.
+    "android.permission.REQUEST_INSTALL_PACKAGES",
+)
 val permissionAllowlistSuffixes = setOf(
-    // androidx.core declares this so libraries can registerReceiver(..., RECEIVER_NOT_EXPORTED).
-    // Signature level and self-granted, so it is never shown to the user as a permission.
     ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 )
 
@@ -189,8 +197,6 @@ val exportedAllowlist = setOf(
     "com.arjun.gander.ViewerActivity",
     // Only a sender holding android.permission.DUMP, the shell's, can reach it
     "androidx.profileinstaller.ProfileInstallReceiver",
-    // Debug builds only, from src/debug: the PDF renderer's spike, which adb hands a document to
-    "com.arjun.gander.PdfSpikeActivity",
 )
 
 // The Kotlin style, as .editorconfig at the root sets it: ./gradlew ktlintCheck, or ktlintFormat
@@ -207,6 +213,7 @@ androidComponents.onVariants { variant ->
         description = "Fails if the merged manifest requests a permission or exports a component we did not sign off on."
         val manifestFile = mergedManifest
         val allowedSuffixes = permissionAllowlistSuffixes
+        val allowedExact = permissionAllowlist
         val allowedExports = exportedAllowlist
         val applicationId = appId
         val stamp = layout.buildDirectory.file("reports/permissions/$suffix.txt")
@@ -224,17 +231,17 @@ androidComponents.onVariants { variant ->
             }
             val requested = elements("uses-permission", "uses-permission-sdk-23")
                 .map { it.getAttributeNS(android, "name") }
-            val allowed = allowedSuffixes.map { applicationId.get() + it }.toSet()
+            val allowed = allowedExact + allowedSuffixes.map { applicationId.get() + it }.toSet()
             val unexpected = requested.filterNot { it in allowed }
             if (unexpected.isNotEmpty()) {
                 throw GradleException(
                     buildString {
-                        appendLine("Gander ships with no permissions, but $suffix requests:")
+                        appendLine("Gander Office ships with only INTERNET and REQUEST_INSTALL_PACKAGES, but $suffix requests:")
                         unexpected.forEach { appendLine("    $it") }
                         appendLine()
                         appendLine("A dependency added these. Either strip each one with")
                         appendLine("tools:node=\"remove\" in AndroidManifest.xml, or add it to")
-                        append("permissionAllowlistSuffixes in app/build.gradle.kts with a reason.")
+                        append("permissionAllowlist in app/build.gradle.kts with a reason.")
                     }
                 )
             }
@@ -275,16 +282,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("com.google.android.material:material:1.14.0")
     implementation("androidx.recyclerview:recyclerview:1.4.0")
-    // Swiping between a folder's photos. Material already brings in 1.1.0-beta02.
-    implementation("androidx.viewpager2:viewpager2:1.1.0")
     implementation("androidx.webkit:webkit:1.18.0")
-    // Zoomable image view that tiles huge bitmaps
-    implementation("com.davemorrissey.labs:subsampling-scale-image-view-androidx:3.10.0")
-    // EXIF orientation for photos opened via SAF content URIs
-    implementation("androidx.exifinterface:exifinterface:1.3.7")
-    // Video and audio playback
-    implementation("androidx.media3:media3-exoplayer:1.5.1")
-    implementation("androidx.media3:media3-ui:1.5.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.google.truth:truth:1.4.5")

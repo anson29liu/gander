@@ -2,12 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- No permissions at all: files arrive via SAF or Open-with grants, rendering is fully offline.
-         Media3 contributes ACCESS_NETWORK_STATE for streaming bitrate choice, stripped below because
-         Gander only ever plays local files. The checkPermissions task fails the build on any others. -->
-    <uses-permission
-        android:name="android.permission.ACCESS_NETWORK_STATE"
-        tools:node="remove" />
+    <!-- Two permissions, both for the manual update check in About and nothing else:
+         INTERNET so that one button can ask GitHub for the latest release and download
+         its APK, and REQUEST_INSTALL_PACKAGES so the verified APK can be handed to the
+         system installer. Documents are read offline through SAF/Open-with grants and
+         never touch the network; the WebView that renders them cannot reach it either
+         (see DocumentServer and ViewerPolicy). The checkPermissions task in
+         app/build.gradle.kts fails the build on any permission beyond these two. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Auto Backup is off because the only thing it could copy is worthless. The recents
          list is SAF content URIs, and Recents.all filters every entry against
@@ -30,20 +33,21 @@
 
         <!-- The WebView provider uploads usage and diagnostic metrics for every app that
              embeds it, package name included, from its own process, which has the network
-             access Gander does not. Documented opt-out, taken. -->
+             access documents here never use. Documented opt-out, taken. -->
         <meta-data
             android:name="android.webkit.WebView.MetricsOptOut"
             android:value="true" />
 
         <!-- Safe Browsing checks URLs a WebView loads against Google's lists, and on a
              match asks Google about it from outside this app. The only URLs here are
-             Gander's own pages with the file's name in them, which no list is about. -->
+             Gander Office's own pages with the file's name in them, which no list is
+             about. -->
         <meta-data
             android:name="android.webkit.WebView.EnableSafeBrowsing"
             android:value="false" />
 
-        <!-- Lets the Share action hand out the shared-text temp file; grants are
-             per-share and read-only, so the zero-permission story is unchanged -->
+        <!-- Hands out the shared-file temp copy and, after SHA-256 verification, a
+             manually downloaded update APK; grants are per-share and read-only. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -65,7 +69,8 @@
 
         <!-- Each file another app opens gets a card of its own in the recent apps screen, rather
              than opening inside that app's card (#46). The card goes when the file is closed,
-             and none survives a reboot, because the sender's read grant doesn't either. -->
+             and none survives a reboot, because the sender's read grant doesn't either.
+             Office only: the six Word/Excel/PowerPoint types, nothing else is offered. -->
         <activity
             android:name=".ViewerActivity"
             android:exported="true"
@@ -76,172 +81,37 @@
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <!-- content only. A file:// path from another app would be read with Gander's
-                     access rather than the sender's, and with no storage permission the only
-                     paths Gander can read are its own private ones. -->
+                <!-- content only. A file:// path from another app would be read with Gander
+                     Office's access rather than the sender's, and with no storage permission
+                     the only paths it can read are its own private ones. -->
                 <data android:scheme="content" />
-                <data android:mimeType="image/*" />
-                <data android:mimeType="video/*" />
-                <data android:mimeType="audio/*" />
-                <data android:mimeType="application/pdf" />
-                <data android:mimeType="text/*" />
-                <data android:mimeType="application/json" />
-                <data android:mimeType="application/xml" />
-                <data android:mimeType="application/x-subrip" />
-                <!-- Three kinds of source that Android gives a type outside text/, so that
-                     text/* above does not cover them: a .js, a .rb and a .sql. -->
-                <data android:mimeType="application/javascript" />
-                <data android:mimeType="application/x-ruby" />
-                <data android:mimeType="application/x-sql" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
-                <!-- The Office formats' relatives. A .docm, a .pptm, a .xlsm and a .xlsb twice
-                     over, because a filter matches a type case-sensitively: Android 10 and later
-                     report every type in lower case, while the registered spelling says
-                     macroEnabled and an app passing on the type a file was sent with can use
-                     that. Lint wants lower case only, which Android's documentation asks of
-                     senders too, so it is told to let the registered spelling through, for the
-                     apps that send it anyway. -->
-                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.template" />
-                <data android:mimeType="application/vnd.ms-word.document.macroEnabled.12" tools:ignore="AppLinkUrlError" />
-                <data android:mimeType="application/vnd.ms-word.document.macroenabled.12" />
-                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.template" />
-                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.slideshow" />
-                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.template" />
-                <data android:mimeType="application/vnd.ms-powerpoint.presentation.macroEnabled.12" tools:ignore="AppLinkUrlError" />
-                <data android:mimeType="application/vnd.ms-powerpoint.presentation.macroenabled.12" />
-                <data android:mimeType="application/vnd.ms-excel" />
-                <data android:mimeType="application/vnd.ms-excel.sheet.macroEnabled.12" tools:ignore="AppLinkUrlError" />
-                <data android:mimeType="application/vnd.ms-excel.sheet.macroenabled.12" />
-                <data android:mimeType="application/vnd.ms-excel.sheet.binary.macroEnabled.12" tools:ignore="AppLinkUrlError" />
-                <data android:mimeType="application/vnd.ms-excel.sheet.binary.macroenabled.12" />
-                <data android:mimeType="application/vnd.oasis.opendocument.spreadsheet" />
-                <data android:mimeType="application/vnd.oasis.opendocument.text" />
-                <data android:mimeType="application/vnd.oasis.opendocument.text-template" />
                 <data android:mimeType="application/msword" />
+                <data android:mimeType="application/vnd.ms-excel" />
                 <data android:mimeType="application/vnd.ms-powerpoint" />
-                <data android:mimeType="application/rtf" />
-                <data android:mimeType="application/epub+zip" />
-                <data android:mimeType="application/zip" />
-                <data android:mimeType="application/x-zip-compressed" />
-                <!-- An STL, by every type it is sent as. The last is the one Android itself
-                     gives a .stl, and so the one a file manager sends: see FileKind. -->
-                <data android:mimeType="model/stl" />
-                <data android:mimeType="model/x.stl-binary" />
-                <data android:mimeType="model/x.stl-ascii" />
-                <data android:mimeType="application/sla" />
-                <data android:mimeType="application/vnd.ms-pki.stl" />
-                <!-- A DXF by the application/ types some send it as; its registered type,
-                     image/vnd.dxf, is under image/* already. -->
-                <data android:mimeType="application/dxf" />
-                <data android:mimeType="application/x-dxf" />
-                <!-- A file an app knows only as binary. WhatsApp sends one whose type it has
-                     no name for this way, a .stl among them, and shows it as BIN. Android
-                     matches on the type alone, never the file's name, so this is the only way
-                     Gander is offered one. Once it is here it goes by its name: see FileKind. -->
-                <data android:mimeType="application/octet-stream" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="image/*" />
-                <data android:mimeType="video/*" />
-                <data android:mimeType="audio/*" />
-                <data android:mimeType="application/pdf" />
-                <data android:mimeType="text/*" />
-                <data android:mimeType="application/json" />
-                <data android:mimeType="application/xml" />
-                <data android:mimeType="application/x-subrip" />
-                <data android:mimeType="application/javascript" />
-                <data android:mimeType="application/x-ruby" />
-                <data android:mimeType="application/x-sql" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
-                <!-- As in the VIEW filter above, both spellings of .docm, .pptm, .xlsm and .xlsb. -->
-                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.template" />
-                <data android:mimeType="application/vnd.ms-word.document.macroEnabled.12" tools:ignore="AppLinkUrlError" />
-                <data android:mimeType="application/vnd.ms-word.document.macroenabled.12" />
-                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.template" />
-                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.slideshow" />
-                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.template" />
-                <data android:mimeType="application/vnd.ms-powerpoint.presentation.macroEnabled.12" tools:ignore="AppLinkUrlError" />
-                <data android:mimeType="application/vnd.ms-powerpoint.presentation.macroenabled.12" />
-                <data android:mimeType="application/vnd.ms-excel" />
-                <data android:mimeType="application/vnd.ms-excel.sheet.macroEnabled.12" tools:ignore="AppLinkUrlError" />
-                <data android:mimeType="application/vnd.ms-excel.sheet.macroenabled.12" />
-                <data android:mimeType="application/vnd.ms-excel.sheet.binary.macroEnabled.12" tools:ignore="AppLinkUrlError" />
-                <data android:mimeType="application/vnd.ms-excel.sheet.binary.macroenabled.12" />
-                <data android:mimeType="application/vnd.oasis.opendocument.spreadsheet" />
-                <data android:mimeType="application/vnd.oasis.opendocument.text" />
-                <data android:mimeType="application/vnd.oasis.opendocument.text-template" />
                 <data android:mimeType="application/msword" />
+                <data android:mimeType="application/vnd.ms-excel" />
                 <data android:mimeType="application/vnd.ms-powerpoint" />
-                <data android:mimeType="application/rtf" />
-                <data android:mimeType="application/epub+zip" />
-                <data android:mimeType="application/zip" />
-                <data android:mimeType="application/x-zip-compressed" />
-                <data android:mimeType="model/stl" />
-                <data android:mimeType="model/x.stl-binary" />
-                <data android:mimeType="model/x.stl-ascii" />
-                <data android:mimeType="application/sla" />
-                <data android:mimeType="application/vnd.ms-pki.stl" />
-                <data android:mimeType="application/dxf" />
-                <data android:mimeType="application/x-dxf" />
-                <data android:mimeType="application/octet-stream" />
             </intent-filter>
         </activity>
 
-        <!-- The viewer again, under the name Gander's own screens open it by. Not exported, so
-             only Gander can start it, which is how the viewer tells a file Gander chose from
-             one another app handed it: see ViewerActivity.INTERNAL_VIEWER for why that
-             matters. A subclass rather than an alias, so a file opened inside Gander stays in
-             Gander's card in the recent apps screen. -->
+        <!-- The viewer again, under the name Gander Office's own screens open it by. Not
+             exported, so only Gander Office can start it, which is how the viewer tells a
+             file it chose from one another app handed it: see ViewerActivity.INTERNAL_VIEWER
+             for why that matters. A subclass rather than an alias, so a file opened inside
+             Gander Office stays in its card in the recent apps screen. -->
         <activity
             android:name=".InternalViewer"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
-
-        <!-- Serves a file inside a zip to the viewers, read straight out of the archive, issue
-             #30. Not exported: Share hands one file's URI on with a one-off read grant, the
-             same shape as the FileProvider above, so the zero-permission story is unchanged. -->
-        <provider
-            android:name=".ArchiveProvider"
-            android:authorities="${applicationId}.archive"
-            android:exported="false"
-            android:grantUriPermissions="true" />
-
-        <!-- Draws PDFs where pdf.js can't run: see PdfRenderService. An isolated process has a
-             uid of its own with no storage, no network and no way into Gander's files, so
-             PDFium reading a hostile file reaches only the descriptor it was handed. Not
-             exported, so nothing but Gander can bind it. -->
-        <service
-            android:name=".PdfRenderService"
-            android:isolatedProcess="true"
-            android:exported="false" />
-
-        <!-- The same renderer three times more, so that up to four viewers each have one of
-             their own, isolated and unexported like it: see RendererSlots. -->
-        <service
-            android:name=".PdfRenderService1"
-            android:isolatedProcess="true"
-            android:exported="false" />
-        <service
-            android:name=".PdfRenderService2"
-            android:isolatedProcess="true"
-            android:exported="false" />
-        <service
-            android:name=".PdfRenderService3"
-            android:isolatedProcess="true"
-            android:exported="false" />
-
-        <!-- The same renderer again, for PDF thumbnails: see PdfThumbs. A second isolated
-             service runs in a process of its own, so a browsed folder's files are never read
-             beside the document open in the viewer. -->
-        <service
-            android:name=".PdfThumbService"
-            android:isolatedProcess="true"
-            android:exported="false" />
     </application>
 </manifest>

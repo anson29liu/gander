@@ -14,14 +14,12 @@ import com.google.android.material.appbar.MaterialToolbar
 /**
  * Where a search goes. Two of these, because native find cannot see a whole document.
  *
- * findAllAsync is Chromium's own find-in-page, which searches the DOM. pdf.html holds
- * only about eleven pages of a document in the DOM at once, so native find would
- * report matches from the part of it currently on screen and silently miss the rest,
- * which is worse than offering no search at all. PDF therefore searches in the page,
- * over text it extracts itself, and reports back over a message port. So do the pages
- * [searchesInPage] names, through find.js, for the same
- * reason on a smaller scale: a workbook draws one sheet at a time and a long text file
- * its first pages. Native find is what those fall back to on an engine too old to mark
+ * findAllAsync is Chromium's own find-in-page, which searches the DOM. A page that
+ * holds only part of a document in the DOM at once would report matches from the
+ * part currently on screen and silently miss the rest, which is worse than offering
+ * no search at all. The pages [searchesInPage] names therefore search in the page,
+ * through find.js, and report back over a message port: a workbook draws one sheet
+ * at a time. Native find is what those fall back to on an engine too old to mark
  * matches for them, see [searchesInPage], and what everything else is searched with.
  */
 private interface Finder {
@@ -115,21 +113,14 @@ internal class InPageSearch(
         val searchItem = toolbar.menu.findItem(R.id.action_search)
 
         val web = webView()
-        // A 3D model is a picture drawn on a canvas, and the only words on its page are its
-        // size, so there is nothing in it to find. A CAD drawing's words are drawn on its canvas
-        // too, where find does not look. Nor in a PDF's simple view, which shows pictures of its
-        // pages, or in a GIF, AVIF, ICO or SVG: even an SVG's text is inside an <img>, where the
-        // WebView's find does not look.
-        val wordless = kind == FileKind.MODEL || kind == FileKind.DRAWING || kind == FileKind.PDF_SIMPLE ||
-            kind == FileKind.IMAGE_WEB
-        if (web == null || blocked || wordless) {
-            // No WebView at all, or a PDF, Word or Markdown file under the card saying the WebView
+        if (web == null || blocked) {
+            // No WebView at all, or a Word file under the card saying the WebView
             // is too old, which has no document on it to search.
             searchItem.isVisible = false
             return
         }
-        // Not on the card for a format Gander doesn't know, which has only its own words to find,
-        // until its View as text has put the file there: see onPageFinished.
+        // Not on the card for a format Gander Office doesn't open, which has only
+        // its own words to find.
         searchItem.isVisible = kind != FileKind.UNSUPPORTED
 
         // One place that renders a count, whichever transport produced it. The
@@ -141,7 +132,7 @@ internal class InPageSearch(
             count.contentDescription = when {
                 total > 0 -> activity.getString(R.string.match_count_spoken, active, total)
                 // "No matches" only once there is nothing left to look through. While
-                // the PDF index is still being read a zero is a not-yet, and saying so
+                // the document is still being read a zero is a not-yet, and saying so
                 // out loud would be wrong twice over: wrong now, and again when the
                 // count changes under the reader.
                 asked && settled -> activity.getString(R.string.no_matches)

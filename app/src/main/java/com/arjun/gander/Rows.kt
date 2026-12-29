@@ -1,7 +1,6 @@
 package com.arjun.gander
 
 import android.content.Context
-import android.net.Uri
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -26,10 +25,7 @@ internal const val ADD_BADGE = "+"
 private val BADGE_ICONS = mapOf(FOLDER_BADGE to R.drawable.ic_badge_folder, ADD_BADGE to R.drawable.ic_badge_add)
 
 /**
- * The rows of a file list: the home screen's recents and folders, and what is inside a .zip.
- *
- * One adapter for both, so a folder inside an archive looks and behaves exactly like a folder
- * on the phone, down to what TalkBack says about each row.
+ * The rows of a file list: the home screen's recents and folders, and what is inside a folder.
  */
 internal sealed interface Row {
     /** A heading, with a button at its end where [action] gives one. */
@@ -49,55 +45,11 @@ internal sealed interface Row {
          * away can come back. Null for a row that cannot be removed.
          */
         val onRemove: ((kept: () -> Unit) -> Unit)? = null,
-        /** The file whose thumbnail the row shows, or null for a row that keeps its badge. */
-        val thumb: Thumb? = null,
-        /**
-         * What the row goes by while rows are picked to delete together, issue #75: the address
-         * of a photo, video or audio file. Null for a row that can't be picked.
-         */
-        val pickKey: String? = null
     ) : Row
-
-    /**
-     * The file at [uri], which its row found to be a [kind], from its name or its type, and when it
-     * was changed where the row knows, or 0.
-     */
-    data class Thumb(val uri: Uri, val kind: FileKind, val modified: Long = 0)
 }
 
 internal class RowAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private val rows = mutableListOf<Row>()
-
-    /**
-     * The rows picked, by [Row.Item.pickKey], while rows are being picked to delete together,
-     * and null while a tap on a row opens it. Issue #75.
-     */
-    private var picked: Set<String>? = null
-
-    /**
-     * A row that can be picked was tapped while rows are being picked, or [held] down, which is
-     * how picking starts, and picks or lets go like a tap once it has.
-     */
-    var onPick: (key: String, held: Boolean) -> Unit = { _, _ -> }
-
-    /** Draws the rows for [now] being picked, or for none being, touching only the rows it changes. */
-    fun pick(now: Set<String>?) {
-        val before = picked
-        picked = now?.toSet()
-        if ((before == null) != (now == null)) {
-            // Every row changes: the ones that can be picked gain or lose their mark, the rest dim or clear
-            notifyItemRangeChanged(0, rows.size, PICK)
-            return
-        }
-        if (before == null || now == null) return
-        rows.forEachIndexed { at, row ->
-            val key = (row as? Row.Item)?.pickKey ?: return@forEachIndexed
-            if ((key in before) != (key in now)) notifyItemChanged(at, PICK)
-        }
-    }
-
-    /** What can be picked among the rows on screen. */
-    val pickable: Set<String> get() = rows.mapNotNullTo(LinkedHashSet()) { (it as? Row.Item)?.pickKey }
 
     fun submit(newRows: List<Row>) {
         rows.clear()
@@ -143,49 +95,6 @@ internal class RowAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     override fun getItemCount(): Int = rows.size
 
-    /** A change to what is picked redraws a row's mark and leaves its thumbnail alone. */
-    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
-        val row = rows[position]
-        if (payloads.isNotEmpty() && row is Row.Item) bindPick(holder.itemView, row) else onBindViewHolder(holder, position)
-    }
-
-    /**
-     * How a row looks and answers a tap for what is being picked. While rows are picked, a tap
-     * on one that can be picks it or lets it go, and the rest stand back, dimmed, and open
-     * nothing. Otherwise a tap opens the row. Holding one that can be picked starts picking, and
-     * does what a tap does once picking has started.
-     */
-    private fun bindPick(view: View, row: Row.Item) {
-        val picking = picked
-        val key = row.pickKey
-        val mark = view.findViewById<ImageView>(R.id.pick)
-        mark.visibility = if (picking != null && key != null) View.VISIBLE else View.GONE
-        if (picking != null && key != null) {
-            mark.setImageResource(if (key in picking) R.drawable.ic_pick_on else R.drawable.ic_pick_off)
-        }
-        view.alpha = if (picking != null && key == null) DIMMED else 1f
-        ViewCompat.setStateDescription(
-            view,
-            if (picking == null || key == null) null
-            else view.context.getString(if (key in picking) R.string.selected else R.string.not_selected)
-        )
-        view.setOnClickListener {
-            when {
-                picked == null -> row.onClick()
-                key != null -> onPick(key, false)
-            }
-        }
-        if (key == null) {
-            view.setOnLongClickListener(null)
-            view.isLongClickable = false
-        } else {
-            view.setOnLongClickListener {
-                onPick(key, true)
-                true
-            }
-        }
-    }
-
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         when (val row = rows[position]) {
             is Row.Header -> {
@@ -201,7 +110,6 @@ internal class RowAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
                 holder.itemView.findViewById<TextView>(R.id.hintText).text = row.text
             is Row.Item -> {
                 val badge = holder.itemView.findViewById<TextView>(R.id.badge)
-                val thumb = holder.itemView.findViewById<ImageView>(R.id.thumb)
                 // A folder and Add a folder get a picture rather than letters: "DIR" is a word from
                 // a command line, and TalkBack read it out after every folder's name
                 val icon = BADGE_ICONS[row.badge]
@@ -210,17 +118,12 @@ internal class RowAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
                 badge.foregroundGravity = Gravity.CENTER
                 badge.background.mutate().setTint(row.color)
                 badge.visibility = View.VISIBLE
-                thumb.visibility = View.GONE
-                thumb.setImageDrawable(null)
-                thumb.tag = null
-                row.thumb?.let { Thumbs.load(holder.itemView.context, it.uri, it.kind, it.modified, thumb, badge) }
                 holder.itemView.findViewById<TextView>(R.id.title).text = row.title
                 val sub = holder.itemView.findViewById<TextView>(R.id.subtitle)
                 sub.text = row.subtitle
                 sub.visibility = if (row.subtitle == null) View.GONE else View.VISIBLE
                 // The row children are not-important for accessibility, so this is
-                // the whole announcement. Keeping the badge in it matters: the badge
-                // is hidden once a thumbnail loads, and the file type would go with it
+                // the whole announcement, badge included, so the file type is heard.
                 val spoken = when (row.badge) {
                     FOLDER_BADGE -> holder.itemView.context.getString(R.string.folder_spoken)
                     // Add a folder says what it does in its title
@@ -229,7 +132,9 @@ internal class RowAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
                 }
                 holder.itemView.contentDescription =
                     listOfNotNull(row.title, spoken, row.subtitle).joinToString(", ")
-                bindPick(holder.itemView, row)
+                holder.itemView.setOnClickListener { row.onClick() }
+                holder.itemView.setOnLongClickListener(null)
+                holder.itemView.isLongClickable = false
                 // A swipe is how a row is removed, and nothing on screen says so, nor can a
                 // screen reader make one. So TalkBack is offered Remove among the row's
                 // actions, as dismiss, the action a view that can be swiped away has, and
@@ -242,14 +147,6 @@ internal class RowAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
                 )
             }
         }
-    }
-
-    private companion object {
-        /** Tells a row only what is picked has changed. */
-        val PICK = Any()
-
-        /** A row that can't be picked while others are, as Material dims what can't be used. */
-        const val DIMMED = 0.38f
     }
 }
 
@@ -265,8 +162,8 @@ internal fun rowGrid(context: Context, adapter: RowAdapter): GridLayoutManager {
             override fun getSpanSize(position: Int) = if (adapter.isFullSpan(position)) columns else 1
         }.apply {
             // Uncached, getSpanIndex walks getSpanSize from zero for every item, so laying out a
-            // folder on a tablet takes time in the square of its length, and a folder in a zip can
-            // be a hundred thousand files long. submit's notifyDataSetChanged clears the cache.
+            // folder on a tablet takes time in the square of its length. submit's
+            // notifyDataSetChanged clears the cache.
             isSpanIndexCacheEnabled = true
             isSpanGroupIndexCacheEnabled = true
         }

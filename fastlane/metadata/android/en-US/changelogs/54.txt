@@ -1,0 +1,1 @@
+Gander Office 2.16-office.1: Word, Excel and PowerPoint only, read offline. Manual update check in About, with SHA-256 verification before installing.

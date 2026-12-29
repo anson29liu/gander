@@ -6,23 +6,23 @@ package com.arjun.gander
  * links and a frame for embedded HTML, so a crafted file's script would otherwise run as the
  * page; this stops it running at all.
  *
- * Script only from Gander's files ('wasm-unsafe-eval' is for pdf.js's image decoders and
- * PostScript functions); inline styles, because every renderer writes style attributes; images,
- * fonts and media from the page's host or from data: and blob:; fetches and workers to the
- * page's host; no frames, plugins, forms or base URL. docx-preview's srcdoc frame inherits this
- * policy, and docx.js sandboxes it besides.
+ * Script only from Gander's files; inline styles, because every renderer writes style
+ * attributes; images and fonts from the page's host or from data: and blob:; fetches and
+ * workers to the page's host; no frames, plugins, forms or base URL. docx-preview's srcdoc
+ * frame inherits this policy, and docx.js sandboxes it besides. Gander Office tightened it
+ * further than upstream: no 'wasm-unsafe-eval' and no media-src, since no Office renderer
+ * needs either.
  *
- * Every page carries it in a meta tag, and [DocumentServer] also sends it as a header, the only
- * way it reaches the pdf.js worker. ViewerPolicyTest holds the copies to the same text.
+ * Every page carries it in a meta tag, and [DocumentServer] also sends it as a header.
+ * ViewerPolicyTest holds the copies to the same text.
  */
 internal object ViewerPolicy {
     const val CSP =
         "default-src 'none'; " +
-            "script-src 'self' 'wasm-unsafe-eval'; " +
+            "script-src 'self'; " +
             "style-src 'self' 'unsafe-inline'; " +
             "img-src 'self' data: blob:; " +
             "font-src 'self' data: blob:; " +
-            "media-src 'self' data: blob:; " +
             "connect-src 'self'; " +
             "worker-src 'self'; " +
             "frame-src 'none'; " +

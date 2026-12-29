@@ -48,12 +48,11 @@ class DocumentChromeTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         FixtureProvider.install()
-        Thumbs.resetForTests()
     }
 
     private fun open(fixture: String): ActivityController<ViewerActivity> = closing.openViewer(fixture)
 
-    private fun pdf(): ViewerActivity = open("six-pages.pdf").get()
+    private fun docx(): ViewerActivity = open("report.docx").get()
 
     private val ViewerActivity.root get() = findViewById<ViewGroup>(R.id.root)
     private val ViewerActivity.toolbar get() = findViewById<MaterialToolbar>(R.id.toolbar)
@@ -107,7 +106,7 @@ class DocumentChromeTest {
 
     @Test
     fun aDocumentsTitleBarFloatsOverItWithTheSearchAndSaveBarsUnderIt() {
-        val viewer = pdf()
+        val viewer = docx()
 
         assertThat(viewer.top.parent).isSameInstanceAs(viewer.stage)
         assertThat(viewer.searchBar.parent).isSameInstanceAs(viewer.top)
@@ -125,59 +124,54 @@ class DocumentChromeTest {
     fun theBarKeepsTheColourItHasOverEveryOtherFile() {
         // The card for a file Gander cannot read, whose bar sits above it
         val card = open("opaque.xyz").get()
-        val viewer = pdf()
+        val viewer = docx()
         fun MaterialToolbar.surface() = (background as MaterialShapeDrawable).resolvedTintColor
         assertThat(viewer.toolbar.surface()).isEqualTo(card.toolbar.surface())
     }
 
     @Test
     fun everyDocumentFloatsItsBarAndNothingElseDoes() {
-        // The last is a file of no known format that reads as text, and so opens as text
-        val documents = listOf(
-            "six-pages.pdf", "report.docx", "letter.odt", "budget.xlsx", "deck.pptx", "notes.md", "plain.txt",
-            "unknown.xyz",
-        )
+        val documents = listOf("report.docx", "legacy.doc", "budget.xlsx", "deck.pptx", "outline.ppt")
         documents.forEach { assertWithMessage(it).that(open(it).get().floats).isTrue() }
 
-        // A model, a drawing, a zip and a file Gander cannot read
-        val others = listOf("bracket.stl", "plate.dxf", "archive.zip", "opaque.xyz")
+        // Everything this fork does not open gets the card, whose bar sits above it
+        val others = listOf(
+            "six-pages.pdf", "notes.md", "plain.txt", "bracket.stl", "plate.dxf",
+            "archive.zip", "opaque.xyz", "tiny.png", "anim.gif", "tone.wav",
+        )
         others.forEach { assertWithMessage(it).that(open(it).get().floats).isFalse() }
-        // A photo, a picture drawn by a page and a sound float theirs over the picture, as a video
-        // does, and it never slides away as a document's does: see OverChromeTest
-        val pictures = listOf("tiny.png", "anim.gif", "tone.wav")
-        pictures.forEach { assertWithMessage(it).that(open(it).get().documentChrome).isNull() }
     }
 
     /**
-     * On an engine too old to search in its page, a text file, Markdown and a deck have the
-     * channel only to say where the reader is, and keep their bar standing as in 2.13, since the
-     * WebView's own search could put a hit under a floating one. A Word document and a .odt still
-     * float theirs: their page counter and night mode go over the channel.
+     * On an engine too old to search in its page, a deck has the channel only to say where
+     * the reader is, and keeps its bar standing as in 2.13, since the WebView's own search
+     * could put a hit under a floating one. Word, legacy Word and a sheet still float
+     * theirs: their page counter and night mode go over the channel.
      */
     @Test
     fun onAnEngineThatCantSearchItsPageOnlyPagedAndTurnedDocumentsFloatTheirBar() {
         setWebView("100.0.4896.127")
-        listOf("deck.pptx", "notes.md", "plain.txt").forEach {
+        listOf("deck.pptx").forEach {
             assertWithMessage(it).that(open(it).get().floats).isFalse()
         }
-        listOf("report.docx", "letter.odt").forEach {
+        listOf("report.docx", "legacy.doc", "budget.xlsx").forEach {
             assertWithMessage(it).that(open(it).get().floats).isTrue()
         }
     }
 
     @Test
     fun thePageIsToldOnItsUrlHowMuchRoomToLeaveForTheBar() {
-        val viewer = pdf()
+        val viewer = docx()
         val url = Uri.parse(shadowOf(viewer.web).lastLoadedUrl)
         val dp = viewer.toolbar.layoutParams.height / viewer.resources.displayMetrics.density
         assertThat(url.getQueryParameter("top")!!.toFloat()).isWithin(0.05f).of(dp)
     }
 
-    /** The card saying the WebView is too old to draw a PDF has nothing to scroll and no room left. */
+    /** The card saying the WebView is too old to draw a Word document has nothing to scroll and no room left. */
     @Test
     fun aDocumentOnAWebViewTooOldToDrawItKeepsItsBarAbove() {
-        setWebView("100.0.4896.127")
-        val viewer = pdf()
+        setWebView("79.0.3945.93")
+        val viewer = docx()
         assertThat(viewer.floats).isFalse()
         assertThat(Uri.parse(shadowOf(viewer.web).lastLoadedUrl).getQueryParameter("top")).isNull()
     }
@@ -188,7 +182,7 @@ class DocumentChromeTest {
 
     @Test
     fun scrollingDownTakesTheBarAwayAndScrollingUpBringsItBack() {
-        val viewer = pdf()
+        val viewer = docx()
         assertThat(viewer.top.height).isGreaterThan(0)
 
         viewer.swipeTo(600)
@@ -200,7 +194,7 @@ class DocumentChromeTest {
 
     @Test
     fun theBarFollowsTheScrollingPixelForPixel() {
-        val viewer = pdf()
+        val viewer = docx()
         val height = viewer.top.height
         assertThat(height).isGreaterThan(40)
 
@@ -223,7 +217,7 @@ class DocumentChromeTest {
 
     @Test
     fun letGoPartWayTheBarFinishesTheWayMostOfItHasGone() {
-        val viewer = pdf()
+        val viewer = docx()
         val height = viewer.top.height
 
         viewer.swipeTo(height * 3 / 10)
@@ -236,7 +230,7 @@ class DocumentChromeTest {
     /** A link to a heading, say: the finger never moved, so the reader did not scroll. */
     @Test
     fun aJumpATapMakesLeavesTheBar() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.touch(MotionEvent.ACTION_DOWN)
         viewer.touch(MotionEvent.ACTION_UP)
         viewer.web.scrollTo(0, 600)
@@ -246,7 +240,7 @@ class DocumentChromeTest {
 
     @Test
     fun aMouseWheelOrAKeyMovesTheBarAsAFingerDoes() {
-        val viewer = pdf()
+        val viewer = docx()
         val now = SystemClock.uptimeMillis()
         val coords = MotionEvent.PointerCoords().apply { setAxisValue(MotionEvent.AXIS_VSCROLL, -1f) }
         val properties = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_MOUSE }
@@ -269,7 +263,7 @@ class DocumentChromeTest {
     /** A jump to a page, a search hit or the page a document reopens at is not the reader scrolling. */
     @Test
     fun aScrollThePageMakesItselfLeavesTheBarWhereItIs() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.web.scrollTo(0, 600)
         settle()
         assertThat(viewer.barUp).isTrue()
@@ -282,7 +276,7 @@ class DocumentChromeTest {
 
     @Test
     fun aFlingGoesOnMovingTheBarUntilTheDocumentStops() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.drag()
         viewer.touch(MotionEvent.ACTION_UP)
         // Still moving after the finger has lifted, for longer than the quiet that ends a fling
@@ -303,7 +297,7 @@ class DocumentChromeTest {
 
     @Test
     fun reachingTheTopBringsTheBarBackWhoeverScrolled() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.swipeTo(600)
         assertThat(viewer.barAway).isTrue()
 
@@ -314,7 +308,7 @@ class DocumentChromeTest {
 
     @Test
     fun aPinchLeavesTheBar() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.drag()
         viewer.touch(secondFingerDown, pointers = 2)
         viewer.web.scrollTo(0, 600)
@@ -324,7 +318,7 @@ class DocumentChromeTest {
 
     @Test
     fun aTwitchUnderTheFingerLeavesTheBar() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.swipeTo(600)
         // A finger that has not moved as far as Android needs to call it a scroll
         viewer.touch(MotionEvent.ACTION_DOWN)
@@ -345,7 +339,7 @@ class DocumentChromeTest {
 
     @Test
     fun theBarStaysWhileTheSearchBarIsOpen() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.openSearch()
         viewer.swipeTo(600)
         assertThat(viewer.barUp).isTrue()
@@ -359,7 +353,7 @@ class DocumentChromeTest {
     /** The menu opened from the bar, or a box opened from that, takes the window's focus. */
     @Test
     fun theBarStaysUnderAMenuOrABoxOpenedFromIt() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.onWindowFocusChanged(false)
         viewer.swipeTo(600)
         assertThat(viewer.barUp).isTrue()
@@ -371,7 +365,7 @@ class DocumentChromeTest {
 
     @Test
     fun underAScreenReaderTheBarStays() {
-        val viewer = pdf()
+        val viewer = docx()
         shadowOf(viewer.getSystemService(AccessibilityManager::class.java))
             .setTouchExplorationEnabled(true)
         viewer.swipeTo(600)
@@ -415,7 +409,7 @@ class DocumentChromeTest {
 
     @Test
     fun thePhonesBarsGoOnceAllOfTheTitleBarHasAndComeBackAsSoonAsItDoes() {
-        val viewer = pdf()
+        val viewer = docx()
         assertThat(viewer.phoneBarsAway).isFalse()
 
         // Part way, the clock is still there
@@ -442,7 +436,7 @@ class DocumentChromeTest {
     /** Hidden, a gesture handle would take no room from the page, and a back swipe would only bring it back. */
     @Test
     fun theNavigationBarGoesOnlyWhenItHasButtons() {
-        val viewer = pdf()
+        val viewer = docx()
         ViewCompat.dispatchApplyWindowInsets(viewer.root, bars())
         assertThat(viewer.documentChrome!!.buttons).isTrue()
 
@@ -455,7 +449,7 @@ class DocumentChromeTest {
 
     @Test
     fun thePhonesBarsStayWhileTheTitleBarIsHeld() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.openSearch()
         viewer.swipeTo(600)
         assertThat(viewer.phoneBarsAway).isFalse()
@@ -472,7 +466,7 @@ class DocumentChromeTest {
     /** Or the page puts what a search finds behind it. */
     @Test
     fun theDocumentEndsWhereTheKeyboardBegins() {
-        val viewer = pdf()
+        val viewer = docx()
         ViewCompat.dispatchApplyWindowInsets(viewer.root, bars())
         settle()
         val track = viewer.findViewById<View>(R.id.fastScrollTrack)
@@ -495,7 +489,7 @@ class DocumentChromeTest {
     /** So the phone's bars can come and go without the page moving under them. */
     @Test
     fun theDocumentRunsUnderThePhonesBarsAndTheTitleBarReachesUpBehindTheClock() {
-        val viewer = pdf()
+        val viewer = docx()
         val barHeight = viewer.toolbar.layoutParams.height
         ViewCompat.dispatchApplyWindowInsets(viewer.root, bars())
         settle()
@@ -509,7 +503,7 @@ class DocumentChromeTest {
         val readout = viewer.findViewById<View>(R.id.pageIndicator)
         val track = viewer.findViewById<View>(R.id.fastScrollTrack)
         val thumb = viewer.findViewById<View>(R.id.fastScrollThumb)
-        val readoutBase = open("six-pages.pdf").get().findViewById<View>(R.id.pageIndicator).margins()[0]
+        val readoutBase = open("report.docx").get().findViewById<View>(R.id.pageIndicator).margins()[0]
         assertThat(readout.margins()[0]).isEqualTo(readoutBase + 126)
         assertThat(track.margins()[0]).isEqualTo(126)
         assertThat(thumb.margins()[0]).isEqualTo(126)
@@ -525,7 +519,7 @@ class DocumentChromeTest {
     /** Turned sideways, the page goes into the camera's strip, and the bar's buttons keep out of it. */
     @Test
     fun turnedSidewaysThePageGoesUnderTheCameraAndTheBarKeepsClearOfIt() {
-        val viewer = pdf()
+        val viewer = docx()
         val thumbEnd = viewer.findViewById<View>(R.id.fastScrollThumb).margins()[1]
         val searchEnd = viewer.searchBar.paddingEnd
         ViewCompat.dispatchApplyWindowInsets(viewer.root, bars(cutout = Insets.of(0, 0, 90, 0)))
@@ -541,7 +535,7 @@ class DocumentChromeTest {
     /** As One UI puts its buttons turned sideways: kept clear of, the strip would stand empty once they had gone. */
     @Test
     fun theDocumentRunsUnderANavigationBarAtTheSideAndTheBarAndThumbKeepClearOfIt() {
-        val viewer = pdf()
+        val viewer = docx()
         val thumbEnd = viewer.findViewById<View>(R.id.fastScrollThumb).margins()[1]
         ViewCompat.dispatchApplyWindowInsets(viewer.root, bars(sideBar = Insets.of(0, 0, 126, 0)))
         settle()
@@ -563,7 +557,7 @@ class DocumentChromeTest {
 
     @Test
     fun thePageIsToldTheBarsHeightAndHowMuchOfItIsOutOfSight() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.pageLoads()
         val height = viewer.barHeight()
         assertThat(viewer.said()).containsExactly(height)
@@ -589,7 +583,7 @@ class DocumentChromeTest {
      */
     @Test
     fun thePageIsToldTheRoomTheNavigationButtonsTakeAndThatTheyHaveGone() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.pageLoads()
         fun foot() = viewer.said().last { it.startsWith("f") }
 
@@ -606,7 +600,7 @@ class DocumentChromeTest {
     /** It never goes, so whatever the page holds at the foot stays clear of it. */
     @Test
     fun aGestureHandleKeepsItsRoomAtTheFoot() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.pageLoads()
         ViewCompat.dispatchApplyWindowInsets(viewer.root, bars(gestures = true))
         viewer.swipeTo(600)
@@ -617,7 +611,7 @@ class DocumentChromeTest {
     /** The search bar is the bar's too, so the page leaves room for both while it is open. */
     @Test
     fun thePageLeavesRoomForTheSearchBarWhileItIsOpen() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.pageLoads()
         val alone = viewer.top.height
         val aloneSaid = viewer.barHeight()
@@ -636,7 +630,7 @@ class DocumentChromeTest {
     /** A channel that opens after the bar has moved is told where it is. */
     @Test
     fun aChannelThatOpensLateIsToldWhereTheBarIs() {
-        val viewer = pdf()
+        val viewer = docx()
         viewer.swipeTo(600)
         viewer.pageLoads()
         assertThat(viewer.said())
@@ -645,7 +639,7 @@ class DocumentChromeTest {
 
     @Test
     fun theScrollThumbRunsBelowTheBar() {
-        val viewer = pdf()
+        val viewer = docx()
         val track = viewer.findViewById<View>(R.id.fastScrollTrack)
         val thumb = viewer.findViewById<View>(R.id.fastScrollThumb)
         fun View.marginTop() = (layoutParams as ViewGroup.MarginLayoutParams).topMargin
@@ -668,7 +662,7 @@ class DocumentChromeTest {
     fun theCardForARendererThatHasGoneHasItsBarAboveIt() {
         // The card for a file Gander cannot read, whose bar sits above it
         val card = open("opaque.xyz").get()
-        val viewer = pdf()
+        val viewer = docx()
         viewer.swipeTo(600)
 
         val web = viewer.web

@@ -1,11 +1,11 @@
 """
-Find in page for the viewers that search through find.js: Word, the three prose readers,
-Markdown, text, spreadsheets and slides.
+Find in page for the viewers that search through find.js: Word, the prose readers,
+spreadsheets and slides.
 
-Over the message channel ViewerActivity really opens, in the words PortMessage.kt parses, as
-test_pdf_search.py does for PDF. These pages were searched with Chromium's own find before,
-which sees only what is in the DOM: a workbook draws one sheet at a time and a long text file
-its first pages. What is checked here above all is that the search reaches the rest.
+Over the message channel ViewerActivity really opens, in the words PortMessage.kt parses.
+These pages were searched with Chromium's own find before, which sees only what is in the
+DOM: a workbook draws one sheet at a time. What is checked here above all is that the
+search reaches the rest.
 """
 
 import re
@@ -14,16 +14,12 @@ import pytest
 
 from helpers import big_sheet, bring_row, highlight_count, hold_the_document, release, set_page_scale
 
-VW_TEXT_PAGE = 5 * 1024 * 1024
-
 # The element each page draws its document into, and a word the fixture has in it
 VIEWERS = [
     ("docx.html", "report.docx", "#container", "Willowmere"),
     ("prose.html", "letter.odt", "#container", "Willowmere"),
     ("prose.html", "memo.rtf", "#container", "Willowmere"),
     ("prose.html", "legacy.doc", "#container", "Willowmere"),
-    ("md.html", "notes.md", "#content", "Willowmere"),
-    ("text.html", "plain.txt", "#content", "line"),
     ("xlsx.html", "budget.xlsx", "#sheet", "Surveying"),
     ("pptx.html", "deck.pptx", "#result", "Willowmere"),
 ]
@@ -67,9 +63,9 @@ def test_matching_ignores_case(viewer, page, port):
 
 
 def test_next_and_previous_walk_the_matches_and_wrap(viewer, page, port):
-    """plain.txt has "line" twice: in "line" and in "newline"."""
-    p = opened(viewer, page, port, "text.html", "plain.txt", "#content")
-    p.query("line")
+    """Two matches, on the second and third sheets: next wraps, previous wraps back."""
+    p = opened(viewer, page, port, "xlsx.html", "budget.xlsx", "#sheet")
+    p.query("sheet marker")
     p.wait_for_count(1, 2)
     p.next()
     assert p.wait_for_count(2, 2)
@@ -82,16 +78,16 @@ def test_next_and_previous_walk_the_matches_and_wrap(viewer, page, port):
 
 
 def test_a_query_that_matches_nothing_reports_nothing(viewer, page, port):
-    p = opened(viewer, page, port, "md.html", "notes.md", "#content")
+    p = opened(viewer, page, port, "docx.html", "report.docx", "#container")
     p.query("wombat")
     assert p.wait_for_count(0, 0, done=True)
     assert highlight_count(page, "vw-find") == 0
 
 
 def test_clearing_the_search_takes_the_highlights_with_it(viewer, page, port):
-    p = opened(viewer, page, port, "md.html", "notes.md", "#content")
+    p = opened(viewer, page, port, "docx.html", "report.docx", "#container")
     p.query("willowmere")
-    p.wait_for_count(1, occurrences(page, "#content", "willowmere"))
+    p.wait_for_count(1, occurrences(page, "#container", "willowmere"))
     p.clear_inbox()
     p.clear()
     assert p.wait_for_count(0, 0)
@@ -103,26 +99,6 @@ def test_words_a_slide_spaces_with_non_breaking_spaces_are_found_as_words(viewer
     p = opened(viewer, page, port, "pptx.html", "deck.pptx", "#result")
     p.query("Willowmere Kickoff")
     assert re.fullmatch(r"1 [1-9]\d* 1", p.wait_for(r"1 \d+ 1"))
-
-
-def test_a_letter_and_its_accent_are_found_however_each_is_written(viewer, page, port, made):
-    """As one character or as two, and the marks lit are those of the word found and no other"""
-    words = "cafe\u0301 (1), CAFE\u0301 (2), caf\u00e9 (3), \u304b\u3099 \u1112\u1161\u11ab end"
-    p = opened(viewer, page, port, "text.html", made("accents.txt", words), "#content")
-    lit = "(name) => [...CSS.highlights.get(name)].map(r => r.toString())"
-    for typed in ("caf\u00e9", "cafe\u0301"):
-        p.query(typed)
-        p.wait_for_count(1, 3)
-        assert page.evaluate(lit, "vw-find-active") == ["cafe\u0301"]
-        assert page.evaluate(lit, "vw-find") == ["CAFE\u0301", "caf\u00e9"]
-        p.clear()
-        p.wait_for_count(0, 0)
-        p.clear_inbox()
-    for typed, written in (("\u304c", "\u304b\u3099"), ("\ud55c", "\u1112\u1161\u11ab"), ("end", "end"), ("(3)", "(3)")):
-        p.query(typed)
-        p.wait_for_count(1, 1)
-        assert page.evaluate(lit, "vw-find-active") == [written]
-        p.clear_inbox()
 
 
 def test_a_match_does_not_run_from_one_paragraph_into_the_next(viewer, page, port):
@@ -206,35 +182,17 @@ def test_matches_in_every_piece_of_a_large_sheet_on_the_page_are_highlighted(
     assert highlight_count(page, "vw-find") == 1
 
 
-def test_the_rest_of_a_long_text_file_is_searched_once_it_is_shown(viewer, page, port, made):
-    """
-    Past a page, a text file waits for Show more, and so does anything in it. Asked for, the
-    rest is searched along with it, and the count grows without the query being typed again.
-    """
-    line = "A line of an ordinary log file, nothing to see here.\n"
-    head = line * (VW_TEXT_PAGE // len(line) + 10)
-    big = made("long.log", head + "the needle is here\n" + line * 100)
-    viewer("text.html", big)
-    page.wait_for_function(DRAWN, arg="#content", timeout=40000)
-    p = port()
-    p.query("needle")
-    assert p.wait_for_count(0, 0, done=True)
-    p.clear_inbox()
-    page.click("#moreBtn")
-    assert p.wait_for_count(1, 1, done=True, timeout=30)
-
-
 def test_a_query_asked_before_the_document_arrives_is_answered_once_it_has(viewer, page, port):
     held = hold_the_document(page)
-    viewer("md.html", "notes.md")
+    viewer("docx.html", "report.docx")
     page.wait_for_function("() => typeof vwFind === 'object'", timeout=15000)
     p = port()
     p.query("willowmere")
     # Nothing drawn yet: a count of nothing, and not a settled one
     assert p.wait_for_count(0, 0, done=False)
     release(page, held)
-    page.wait_for_function(DRAWN, arg="#content", timeout=40000)
-    assert p.wait_for_count(1, occurrences(page, "#content", "willowmere"), done=True)
+    page.wait_for_function(DRAWN, arg="#container", timeout=40000)
+    assert p.wait_for_count(1, occurrences(page, "#container", "willowmere"), done=True)
 
 
 

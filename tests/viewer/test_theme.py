@@ -2,37 +2,30 @@
 Dark mode, on every page, without a reference screenshot.
 
 Structural rather than visual: what matters is that a page asked to be dark is
-dark and still readable. The exact shades are left to the goldens in
-test_visual.py.
+dark and still readable. The exact shades are not pinned here.
 
 The pages fall into two families, and the split is a design decision rather
 than an oversight. A page of prose follows the system scheme, because it is
 the reading surface itself. A page that shows a document *on* something -- a
-PDF page, a slide, a photo -- keeps a fixed dark ground in both schemes, so
-the white paper reads as the content and the surround recedes. Inverting that
-surround in light mode would put a white document on a white desk.
+slide -- keeps a fixed dark ground in both schemes, so the white paper reads
+as the content and the surround recedes. Inverting that surround in light
+mode would put a white document on a white desk.
 
 Night mode, issue #19, is a third thing and is deliberately not in this file's
-two families. It turns a PDF page itself over, it is asked for rather than
-inherited from the system, and what it does is pinned in test_pdf_invert.py.
-The one assertion about it that belongs here is the boundary: dark mode on the
-phone must not turn a document over by itself.
+two families. It turns a document itself over, it is asked for rather than
+inherited from the system. The one assertion about it that belongs here is
+the boundary: dark mode on the phone must not turn a document over by itself.
 """
 
 import pytest
 
-from helpers import page_colours, wait_for_pdf
 from test_cards import contrast as contrast_on_page
 
 # Pages that follow prefers-color-scheme.
 THEMED = [
-    ("text.html", "plain.txt"),
-    ("md.html", "notes.md"),
-    ("epub.html", "harbour.epub"),
     ("docx.html", "report.docx"),
+    ("prose.html", "legacy.doc"),
     ("unsupported.html", "unknown.xyz"),
-    # A CAD drawing, drawn on the light sheet or the dark one as CAD programs offer both
-    ("drawing.html", "plate.dxf"),
 ]
 
 # A sheet, which follows Night mode rather than the system (#87).
@@ -40,19 +33,13 @@ SHEET = ("xlsx.html", "budget.xlsx")
 
 # Pages whose ground is fixed, and dark, whatever the system says.
 FIXED_GROUND = [
-    ("pdf.html", "six-pages.pdf"),
     ("pptx.html", "deck.pptx"),
-    ("imgweb.html", "anim.gif"),
-    ("model.html", "bracket.stl"),
 ]
 
 # Of the themed pages, these are the ones whose words Gander itself styles.
-# docx.html renders the document's own paper, black on white, inside the themed
-# surround, so its ink is not Gander's to colour.
+# docx.html and prose.html render the document's own paper, black on white,
+# inside the themed surround, so their ink is not Gander's to colour.
 PROSE = [
-    ("text.html", "plain.txt", "#content"),
-    ("md.html", "notes.md", "#content"),
-    ("epub.html", "harbour.epub", "#book"),
     ("unsupported.html", "unknown.xyz", ".card"),
 ]
 
@@ -158,40 +145,18 @@ def test_a_document_ground_is_the_same_dark_in_both_schemes(viewer, page, html, 
         f"{html} ground shifted with the scheme; it is meant to be fixed"
 
 
-def test_the_system_scheme_does_not_turn_a_pdf_page_over(viewer, page):
+def test_the_system_scheme_does_not_turn_a_word_page_over(viewer, page):
     """
-    The line between dark mode and night mode.
-
-    Dark mode is the phone's, and it darkens Gander's own chrome and the pages
-    that are reading surfaces. A document is paper and stays as it was printed
-    until somebody asks for otherwise, which is what the Night mode item in the
-    viewer's menu is for. Wiring one to the other would turn every diagram and
-    every letterhead over for people who only ever wanted a dark app.
+    The line between dark mode and night mode: a document is paper and stays
+    as it was printed until somebody asks for otherwise.
     """
     page.emulate_media(color_scheme="dark")
-    viewer("pdf.html", "colours.pdf")
-    wait_for_pdf(page)
-    assert "255,255,255" in page_colours(page), \
-        "the phone's dark mode turned a PDF page over on its own"
-
-
-def test_a_pdf_page_stands_out_against_its_surround(viewer, page):
-    """The whole reason the ground is fixed and warm rather than themed."""
-    page.emulate_media(color_scheme="dark")
-    viewer("pdf.html", "six-pages.pdf")
-    wait_for_pdf(page)
-
-    surround = ground(page)
+    viewer("docx.html", "report.docx")
+    loaded(page)
+    page.wait_for_selector("#container section.docx", timeout=25000)
     paper = page.evaluate(
-        "() => { const c = document.querySelector('#pages .pg canvas');"
-        "const ctx = c.getContext('2d');"
-        "const d = ctx.getImageData(Math.floor(c.width/2), 10, 1, 1).data;"
-        "const f = x => { const s = x / 255;"
-        "return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };"
-        "return 0.2126*f(d[0]) + 0.7152*f(d[1]) + 0.0722*f(d[2]); }"
-    )
-    assert contrast(paper, surround) > 3.0, \
-        "the page does not read as separate from the ground behind it"
+        "() => getComputedStyle(document.querySelector('#container section.docx')).backgroundColor")
+    assert paper == "rgb(255, 255, 255)", "the phone's dark mode turned a Word page over on its own"
 
 
 # ---------------------------------------------------------------------------

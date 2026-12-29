@@ -592,35 +592,6 @@ var VW_NIGHT_MATRIX = [
 ];
 
 /*
- * A picture named by a path from the file's own folder is asked of DocumentServer, which finds it
- * when the file was opened from a folder added in Gander: see PicturesBeside.kt. For the Markdown
- * page and the HTML page alike.
- */
-function vwPointPicturesBeside(root) {
-  root.querySelectorAll("img[src]").forEach(function (img) {
-    var src = img.getAttribute("src");
-    if (vwBesideTheFile(src)) img.setAttribute("src", vwBesideUrl(src));
-  });
-  // Such as the dark version of a logo. A srcset lists "address size" pairs, split at a comma
-  // that ends an address.
-  root.querySelectorAll("img[srcset], source[srcset]").forEach(function (el) {
-    el.setAttribute("srcset", el.getAttribute("srcset").replace(/(^|,)(\s*)(\S*[^\s,])/g,
-      function (all, comma, space, src) {
-        return comma + space + (vwBesideTheFile(src) ? vwBesideUrl(src) : src);
-      }));
-  });
-}
-
-/* Not a URL, nor a path from the top of a website, nor a link within the page */
-function vwBesideTheFile(src) {
-  return !/^\s*([a-z][a-z\d+.-]*:|[\/\\#]|$)/i.test(src);
-}
-
-function vwBesideUrl(src) {
-  return "/beside?path=" + encodeURIComponent(src);
-}
-
-/*
  * Gives [link] [href] to lead to where it is a website, an email address or a phone number, the
  * addresses the app offers a reader who taps a link (#91), and leaves it leading nowhere
  * otherwise. For a reader that builds its links itself rather than taking a document's markup.
@@ -675,14 +646,10 @@ function vwShowBusy(doc, size) {
   });
 }
 
-/*
- * Fetch the document being viewed. kind: "buffer" | "text". [guessed], where given, is told the code
- * page the app takes the file to be written in, or null: see vwEncodingOf.
- */
-function vwFetchDoc(kind, guessed) {
-  return fetch(vwDocUrl() + (guessed ? "?encoding=guess" : "")).then(function (r) {
+/* Fetch the document being viewed, as an ArrayBuffer. */
+function vwFetchDoc(kind) {
+  return fetch(vwDocUrl()).then(function (r) {
     if (!r.ok) throw new Error("Could not read the file (HTTP " + r.status + ")");
-    if (guessed) guessed(r.headers.get("X-Gander-Encoding"));
     return kind === "text" ? r.text() : r.arrayBuffer();
   }).then(function (doc) {
     return vwShowBusy(doc, kind === "text" ? doc.length : doc.byteLength);
@@ -697,27 +664,12 @@ function vwMostForMemory(perGb) {
   return Math.round(Math.min(gb, 8) * perGb);
 }
 
-/* A length for the size line under a model or a drawing: whole from a hundred up, one decimal place
-   from ten, two below that, and two significant figures under one. */
-function vwLength(v) {
-  if (v >= 100) return String(Math.round(v));
-  if (v >= 10) return String(Math.round(v * 10) / 10);
-  if (v >= 1) return String(Math.round(v * 100) / 100);
-  return String(Number(v.toPrecision(2)));
-}
-
 function vwEscape(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-/* Anything can be asked for as text, including a multi-gigabyte binary, so the
-   text viewer reads a page at a time and lets the reader ask for the next one
-   rather than committing the whole file to the DOM up front. */
-var VW_TEXT_PAGE = 5 * 1024 * 1024;
-
-/* Encoding of a file from its byte order mark, if it has one, else the code page
-   Gander guessed it is in (TextEncoding.kt, issue #78, which never guesses for a
-   file with a mark), else UTF-8. The decoder strips the mark itself. */
+/* Encoding of a file from its byte order mark, if it has one, else [guessed] or UTF-8.
+   The decoder strips the mark itself. */
 function vwEncodingOf(bytes, guessed) {
   if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) return "utf-16le";
   if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) return "utf-16be";
@@ -731,242 +683,6 @@ function vwDecoder(label) {
   } catch (e) {
     return new TextDecoder("utf-8");
   }
-}
-
-/*
- * Opens the document for paged reading. Resolves to { next }, where next()
- * resolves to { text, bytes, done } for the next VW_TEXT_PAGE bytes.
- */
-function vwOpenText() {
-  return vwOpenTextPages().then(function (doc) {
-    // A page is read into the DOM in one piece, like any other document: see VW_BUSY_BYTES
-    var next = doc.next;
-    doc.next = function () {
-      return next().then(function (page) { return vwShowBusy(page, page.bytes); });
-    };
-    return doc;
-  });
-}
-
-function vwOpenTextPages() {
-  return fetch(vwDocUrl() + "?encoding=guess").then(function (r) {
-    if (!r.ok) throw new Error("Could not read the file (HTTP " + r.status + ")");
-    var guessed = r.headers.get("X-Gander-Encoding");
-
-    // One streaming decoder across every page, so a multi-byte character split
-    // by a page boundary still comes out whole. Decoding stays lenient, so an
-    // unfamiliar encoding degrades to replacement characters rather than an error
-    var decoder = null;
-    function decode(bytes, last) {
-      if (!decoder) decoder = vwDecoder(vwEncodingOf(bytes, guessed));
-      return { text: decoder.decode(bytes, { stream: !last }), bytes: bytes.length, done: last };
-    }
-
-    var reader = r.body.getReader();
-    var pending = [];
-    var held = 0;
-    var ended = false;
-
-    return {
-      next: function () {
-        // Overshoot the page by a chunk rather than stopping level with it, so
-        // a file that ends exactly on the boundary is known to be finished and
-        // does not offer an empty page
-        function pump() {
-          if (ended || held > VW_TEXT_PAGE) return Promise.resolve();
-          return reader.read().then(function (res) {
-            if (res.done) { ended = true; return; }
-            pending.push(res.value);
-            held += res.value.length;
-            return pump();
-          });
-        }
-        return pump().then(function () {
-          var take = Math.min(held, VW_TEXT_PAGE);
-          var page = new Uint8Array(take);
-          var off = 0;
-          while (off < take) {
-            var chunk = pending[0];
-            var n = Math.min(chunk.length, take - off);
-            page.set(chunk.subarray(0, n), off);
-            off += n;
-            if (n === chunk.length) pending.shift();
-            else pending[0] = chunk.subarray(n);
-          }
-          held -= take;
-          return decode(page, ended && held === 0);
-        });
-      }
-    };
-  });
-}
-
-/*
- * Whether most of text's letters are in a right-to-left script, or null when it has none or the
- * engine cannot tell scripts apart. Not its first letter: a file in Arabic or Hebrew often opens
- * with an English name or header. Script extensions (scx) take in the tatweel, U+0640, which
- * Arabic and Persian text draws rules with: its own script is Common, so a rule of it would count
- * against. A \p{} literal would stop engines below Chromium 64 parsing this file, so the patterns
- * are built when asked for.
- */
-function vwMostlyRightToLeft(text) {
-  var letter, rtlLetter;
-  try {
-    letter = new RegExp("\\p{L}", "gu");
-    rtlLetter = new RegExp("(?=\\p{L})[\\p{scx=Arabic}\\p{scx=Hebrew}\\p{scx=Syriac}" +
-      "\\p{scx=Thaana}\\p{scx=Nko}\\p{scx=Adlam}]", "gu");
-  } catch (e) {
-    return null;
-  }
-  var all = (text.match(letter) || []).length;
-  return all ? (text.match(rtlLetter) || []).length * 2 > all : null;
-}
-
-/* How much of a document the count reads. Its opening tells as well as the whole, and counting
-   megabytes at once holds hundreds of megabytes of matches. */
-var VW_DIRECTION_SAMPLE = 64 * 1024;
-
-var VW_JSON_INDENT = "  ";
-
-/*
- * The largest document worth laying out, in characters.
- *
- * Laying out costs little; drawing the result costs a great deal, because a
- * minified megabyte becomes about a hundred thousand lines. Measured at 390x844
- * with the processor slowed fourfold, which is roughly a mid-range phone: 1 MB
- * takes 1.0 s to lay out and draw against 0.4 s drawn as it came, 2 MB takes
- * 2.3 s against 0.7 s, and 5 MB takes 5.7 s against 1.8 s and needs 96 MB of
- * heap. Tripling the time a large file takes to open is not a trade its reader
- * asked for, and past a hundred thousand lines nobody is reading by scrolling
- * anyway: they are searching, which works either way.
- *
- * A first page shorter than this is also certain to be the whole file, since a
- * page that is not the last is always VW_TEXT_PAGE bytes, and that many bytes
- * cannot decode to fewer characters than this.
- */
-var VW_JSON_MAX = 1024 * 1024;
-
-/*
- * The most a layout may come to, past which the file is shown as it came.
- *
- * VW_JSON_MAX bounds what goes in, and what comes out can be far more. Every line
- * is indented by its depth, so a file nested deep grows with the square of how
- * deep: forty kilobytes of brackets inside brackets, which JSON.parse accepts, came
- * to more characters than a string can hold, and the page opened on an error rather
- * than on the file. And bare numbers are two characters a line, so a megabyte of
- * them is five times the hundred thousand lines the cap was measured against.
- */
-var VW_JSON_MAX_OUT = 4 * VW_JSON_MAX;
-var VW_JSON_MAX_LINES = 150 * 1000;
-
-/*
- * Lays a JSON document out over several lines, indented by depth. Answers null
- * if the text is not JSON, and the caller then shows the file as it is.
- *
- * Only the whitespace between tokens is rewritten; every value is copied
- * through exactly as it was written. That distinction is the whole point. The
- * obvious implementation, JSON.parse followed by JSON.stringify, is a rewrite
- * rather than a reformat: it rounds any number past 2^53 to a different number,
- * turns 1.0 into 1 and 1e5 into 100000, keeps only the last of a set of
- * duplicate keys, and moves keys that look like integers to the front of their
- * object. A viewer that quietly altered what a file said would be worse than
- * one that was hard to read.
- *
- * JSON.parse is still what decides whether the text is JSON. With the grammar
- * proved sound, the pass below only has to know whether it is inside a string.
- */
-function vwFormatJson(text) {
-  try {
-    JSON.parse(text);
-  } catch (e) {
-    return null;
-  }
-
-  var pads = [""];
-  function pad(depth) {
-    while (pads.length <= depth) pads.push(pads[pads.length - 1] + VW_JSON_INDENT);
-    return pads[depth];
-  }
-
-  var out = [];
-  var n = text.length;
-  var depth = 0;
-  var i = 0;
-  var size = n;
-  var lines = 1;
-
-  function newline() {
-    var indent = pad(depth);
-    out.push("\n", indent);
-    size += 1 + indent.length;
-    lines++;
-  }
-
-  // A container that has just opened and is still empty. Breaking the line is
-  // put off until something turns up inside it, so that {} and [] stay whole.
-  var fresh = false;
-  function begin() {
-    if (fresh) {
-      newline();
-      fresh = false;
-    }
-  }
-
-  while (i < n) {
-    if (size > VW_JSON_MAX_OUT || lines > VW_JSON_MAX_LINES) return null;
-    var c = text.charAt(i);
-
-    if (c === '"') {
-      begin();
-      var str = i;
-      i++;
-      while (i < n) {
-        var s = text.charAt(i);
-        i++;
-        if (s === "\\") i++;      // whatever follows an escape is not the end
-        else if (s === '"') break;
-      }
-      out.push(text.slice(str, i));
-    } else if (c === " " || c === "\t" || c === "\n" || c === "\r") {
-      i++;                        // the spacing the file came with is dropped
-    } else if (c === "{" || c === "[") {
-      begin();
-      out.push(c);
-      depth++;
-      fresh = true;
-      i++;
-    } else if (c === "}" || c === "]") {
-      depth--;
-      if (fresh) fresh = false;
-      else newline();
-      out.push(c);
-      i++;
-    } else if (c === ",") {
-      out.push(",");
-      newline();
-      i++;
-    } else if (c === ":") {
-      out.push(": ");
-      size++;
-      i++;
-    } else {
-      // A number, or true, false or null. In sound JSON it runs until the next
-      // structural character, so it can be copied in one piece.
-      begin();
-      var lit = i;
-      while (i < n && '{}[],: \t\n\r"'.indexOf(text.charAt(i)) < 0) i++;
-      out.push(text.slice(lit, i));
-    }
-  }
-
-  return out.join("");
-}
-
-/* Byte count as a short human size, for "showing the first N" notices. */
-function vwFormatSize(bytes) {
-  var mb = bytes / (1024 * 1024);
-  if (mb < 1) return Math.max(1, Math.round(bytes / 1024)) + " KB";
-  return (mb >= 10 ? Math.round(mb) : Math.round(mb * 10) / 10) + " MB";
 }
 
 /*

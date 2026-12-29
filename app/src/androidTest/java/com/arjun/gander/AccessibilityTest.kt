@@ -88,7 +88,7 @@ class AccessibilityTest {
      */
     @Test
     fun theViewerToolbarPassesTheAccessibilityChecks() {
-        openFixture("six-pages.pdf").use {
+        openFixture("report.docx").use {
             checkFrom(onView(withId(R.id.toolbar)))
         }
     }
@@ -96,7 +96,7 @@ class AccessibilityTest {
     /** The screen with the find bar open, which is a row of controls of its own. */
     @Test
     fun theSearchBarPassesTheAccessibilityChecks() {
-        openFixture("plain.txt").use {
+        openFixture("report.docx").use {
             Thread.sleep(1500)
             onView(withId(R.id.action_search)).perform(click())
             checkFrom(onView(withId(R.id.searchInput)))
@@ -112,8 +112,7 @@ class AccessibilityTest {
      * This is the home screen a test can reach. Listing real files needs a
      * persisted URI grant, and only the system file picker can hand one out:
      * a grant the app makes to itself through its own FileProvider is not
-     * persistable, so nothing a test opens ever lands in Recents. The rows it
-     * would list are checked anyway, in the list of a zip, which draws them.
+     * persistable, so nothing a test opens ever lands in Recents.
      */
     @Test
     fun theFirstRunScreenPassesTheAccessibilityChecks() {
@@ -137,59 +136,5 @@ class AccessibilityTest {
             Thread.sleep(1000)
             checkFrom(onView(withId(R.id.aboutVersion)).inRoot(isDialog()))
         }
-    }
-
-    /**
-     * The list of what is inside a zip, issue #30. It is drawn with the home
-     * screen's rows, so this is also the only check those rows get: badge,
-     * name, size and date, and the note on a file that will not open.
-     */
-    @Test
-    fun theZipListPassesTheAccessibilityChecks() {
-        openFixture("archive.zip").use { scenario ->
-            awaitRows(scenario)
-            // Checked once at the top, as the tap runs, and again inside a folder
-            // whose files are the ones that say why they will not open
-            onView(allOf(withId(R.id.title), withText("private"))).perform(click())
-            checkFrom(onView(allOf(withId(R.id.title), withText("locked.txt"))))
-        }
-    }
-
-    /** The box that asks for the password of a file in a zip, a dialog of Gander's own. */
-    @Test
-    fun theZipPasswordBoxPassesTheAccessibilityChecks() {
-        openFixture("locked.zip").use { scenario ->
-            awaitRows(scenario)
-            onView(allOf(withId(R.id.title), withText("zipcrypto.txt"))).perform(click())
-            checkFrom(onView(withText(R.string.password_title)).inRoot(isDialog()))
-        }
-    }
-
-    /** And the list of code pages a zip's names can be read in, which is long enough to scroll. */
-    @Test
-    fun theNameEncodingListPassesTheAccessibilityChecks() {
-        openFixture("names-gbk.zip").use { scenario ->
-            awaitRows(scenario)
-            scenario.onActivity { activity ->
-                activity.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
-                    .menu.performIdentifierAction(R.id.action_name_encoding, 0)
-            }
-            checkFrom(onView(withText(R.string.name_encoding)).inRoot(isDialog()))
-        }
-    }
-
-    /** Waits for the list to be drawn: the index is read off the main thread. */
-    private fun awaitRows(scenario: ActivityScenario<ViewerActivity>) {
-        val deadline = SystemClock.uptimeMillis() + 15_000
-        while (SystemClock.uptimeMillis() < deadline) {
-            var drawn = false
-            scenario.onActivity { activity ->
-                val list = activity.shown<RecyclerView>()
-                drawn = list != null && (list.adapter?.itemCount ?: 0) > 0 && list.childCount > 0
-            }
-            if (drawn) return
-            Thread.sleep(50)
-        }
-        throw AssertionError("the zip's list never appeared")
     }
 }

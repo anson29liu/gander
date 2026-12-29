@@ -23,9 +23,7 @@ class ViewerPolicyTest {
     @Test
     fun everyViewerPageIsChecked() {
         assertThat(PAGES.map { it.name }).containsExactly(
-            "docx.html", "drawing.html", "epub.html", "html.html", "imgweb.html", "md.html", "model.html", "pdf.html",
-            "pdfsimple.html", "pptx.html", "prose.html", "text.html", "unsupported.html",
-            "xlsx.html",
+            "docx.html", "pptx.html", "prose.html", "unsupported.html", "xlsx.html",
         )
     }
 

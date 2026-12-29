@@ -22,9 +22,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowDialog
 
 /**
- * A document's contents list, issue #79: which entry the reader is in, and the list as it is
- * shown, full screen, for a PDF, a Word document and a book alike. What the pages send is checked
- * in tests/viewer/test_contents.py and test_epub.py, and how it is read in PortMessageTest.
+ * A Word document's contents list: which entry the reader is in, and the list as it is
+ * shown, full screen. What the page sends is checked in
+ * tests/viewer/test_contents.py, and how it is read in PortMessageTest.
  */
 @RunWith(AndroidJUnit4::class)
 class ContentsListTest {
@@ -58,14 +58,6 @@ class ContentsListTest {
         assertThat(ContentsList.current(outline, 6)).isEqualTo(5)
     }
 
-    /** A book says which chapter is on screen and not how far in, so of a chapter's entries the first. */
-    @Test
-    fun inABookTheReaderIsInTheFirstEntryOfTheirChapter() {
-        assertThat(ContentsList.current(outline, 2, firstOfTies = true)).isEqualTo(1)
-        assertThat(ContentsList.current(outline, 3, firstOfTies = true)).isEqualTo(1)
-        assertThat(ContentsList.current(outline, 4, firstOfTies = true)).isEqualTo(3)
-    }
-
     @Test
     fun beforeTheFirstEntryTheReaderIsInNone() {
         assertThat(ContentsList.current(listOf(ContentsEntry(0, 3, "Chapter 1")), 2)).isEqualTo(-1)
@@ -79,11 +71,14 @@ class ContentsListTest {
         assertThat(ContentsList.current(shuffled, 5)).isEqualTo(1)
     }
 
-    private fun openPdf(): ViewerActivity {
-        val uri = FixtureProvider.uriFor("six-pages.pdf")
+    private fun openWord(): ViewerActivity {
+        val uri = FixtureProvider.uriFor("report.docx")
         val intent = Intent(context, ViewerActivity::class.java)
             .setAction(Intent.ACTION_VIEW)
-            .setDataAndType(uri, "application/pdf")
+            .setDataAndType(
+                uri,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
         return closing.build(ViewerActivity::class.java, intent).setup().get().apply {
             // Only a real WebView says these
             readout.pageTotal = 6
@@ -104,7 +99,7 @@ class ContentsListTest {
 
     @Test
     fun theMenuShowsTheListFullScreen() {
-        val viewer = openPdf()
+        val viewer = openWord()
         viewer.findViewById<MaterialToolbar>(R.id.toolbar).menu.performIdentifierAction(R.id.action_contents, 0)
         shadowOf(Looper.getMainLooper()).idle()
         val screen = ShadowDialog.getLatestDialog() as AppCompatDialog
@@ -124,9 +119,9 @@ class ContentsListTest {
 
     @Test
     fun theBackArrowClosesTheList() {
-        val viewer = openPdf()
-        val screen = ContentsList.show(viewer, outline, 1, 6, byChapter = false) { }
-        assertThat(screen.bar().navigationContentDescription.toString()).isEqualTo(context.getString(R.string.back))
+        val viewer = openWord()
+        val screen = ContentsList.show(viewer, outline, 1, 6) { }
+        assertThat(screen.bar().navigationContentDescription?.toString()).isEqualTo(context.getString(R.string.back))
         val arrow = (0 until screen.bar().childCount).map { screen.bar().getChildAt(it) }
             .single { it.contentDescription == context.getString(R.string.back) }
         arrow.performClick()
@@ -136,9 +131,9 @@ class ContentsListTest {
 
     @Test
     fun anEntryThatGoesNowhereIsListedAndCannotBeTapped() {
-        val viewer = openPdf()
+        val viewer = openWord()
         var went = -1
-        val screen = ContentsList.show(viewer, outline, 4, 6, byChapter = false) { went = it }
+        val screen = ContentsList.show(viewer, outline, 4, 6) { went = it }
         val adapter = screen.list().adapter
         assertThat(adapter.isEnabled(4)).isFalse()
         assertThat(adapter.isEnabled(5)).isTrue()
@@ -150,9 +145,9 @@ class ContentsListTest {
 
     @Test
     fun tappingAnEntryHandsOnItsNumberInTheListAndCloses() {
-        val viewer = openPdf()
+        val viewer = openWord()
         var went = -1
-        val screen = ContentsList.show(viewer, outline, 1, 6, byChapter = false) { went = it }
+        val screen = ContentsList.show(viewer, outline, 1, 6) { went = it }
         val list = screen.list()
         list.performItemClick(list.adapter.getView(5, null, list), 5, 5)
         shadowOf(Looper.getMainLooper()).idle()
@@ -163,30 +158,34 @@ class ContentsListTest {
     /** A place past the end is the list's mistake, and goes nowhere. */
     @Test
     fun anEntryPastTheLastPageCannotBeTapped() {
-        val viewer = openPdf()
+        val viewer = openWord()
         val screen = ContentsList.show(
             viewer,
             listOf(ContentsEntry(0, 2, "Real"), ContentsEntry(0, 40, "Gone")),
             1,
             6,
-            byChapter = false,
         ) { }
         assertThat(screen.list().adapter.isEnabled(1)).isFalse()
     }
 
-    /** A book's place is a chapter's number in reading order, which is no page and is not shown. */
+    /** Every entry that goes somewhere shows its page; the one that goes nowhere does not. */
     @Test
-    fun aBooksEntriesShowNoPage() {
-        val viewer = openPdf()
-        val screen = ContentsList.show(viewer, outline, 2, Int.MAX_VALUE, byChapter = true) { }
-        assertThat(screen.rows().map { it.page().visibility }.distinct()).containsExactly(View.GONE)
-        assertThat(screen.rows()[1].title().typeface?.style).isEqualTo(Typeface.BOLD)
+    fun entriesShowTheirPage() {
+        val viewer = openWord()
+        val screen = ContentsList.show(viewer, outline, 2, 6) { }
+        assertThat(screen.rows().map { it.page().visibility })
+            .containsExactly(
+                View.VISIBLE, View.VISIBLE, View.VISIBLE,
+                View.VISIBLE, View.GONE, View.VISIBLE,
+            ).inOrder()
+        // Of the two entries on page 2, the reader is in the later, more particular one
+        assertThat(screen.rows()[2].title().typeface?.style).isEqualTo(Typeface.BOLD)
     }
 
-    /** As the book's own list read them (#54): its way, the side it is set in from, and its language. */
+    /** As the document's own list read them: its way, the side it is set in from, and its language. */
     @Test
     fun anEntryReadsTheWayAndInTheLanguageItSays() {
-        val viewer = openPdf()
+        val viewer = openWord()
         val arabic = "الأول"
         val screen = ContentsList.show(
             viewer,
@@ -198,7 +197,6 @@ class ContentsListTest {
             ),
             1,
             6,
-            byChapter = true,
         ) { }
         val rows = screen.rows()
         assertThat(rows.map { it.layoutDirection }).containsExactly(

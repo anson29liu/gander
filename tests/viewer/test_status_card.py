@@ -9,18 +9,14 @@ been entered.
 
 import pytest
 
-from helpers import hold_the_document, release, wait_for_pdf
+from helpers import hold_the_document, release, wait_until_done
 
 # Viewers whose markup opens with the card.
 OPENING = [
-    ("pdf.html", "six-pages.pdf"),
     ("docx.html", "report.docx"),
     ("pptx.html", "deck.pptx"),
     ("xlsx.html", "budget.xlsx"),
-    ("md.html", "notes.md"),
-    ("text.html", "plain.txt"),
-    ("model.html", "bracket.stl"),
-    ("epub.html", "harbour.epub"),
+    ("prose.html", "legacy.doc"),
 ]
 
 CARD = (
@@ -67,22 +63,22 @@ def test_the_card_a_viewer_opens_with_waits_before_it_appears(viewer, page, html
 
 def test_a_slow_document_shows_the_card_until_it_arrives(viewer, page):
     held = hold_the_document(page)
-    viewer("pdf.html", "six-pages.pdf")
+    viewer("docx.html", "report.docx")
     page.wait_for_function(SHOWING, timeout=10000)
     release(page, held)
-    wait_for_pdf(page, pages=6)
+    wait_until_done(page)
 
 
 def test_an_error_does_not_wait(viewer, page):
     stretch_the_wait(page)
-    viewer("pdf.html", "not-a-pdf.pdf")
+    viewer("docx.html", "opaque.xyz")
     page.wait_for_selector(".vw-error", state="attached", timeout=20000)
     assert showing(page)
 
 
 def test_the_password_prompt_does_not_wait(viewer, page):
     stretch_the_wait(page)
-    viewer("pdf.html", "encrypted.pdf")
+    viewer("xlsx.html", "locked.xlsx")
     page.wait_for_selector("#vw-pw", state="attached", timeout=20000)
     assert showing(page)
 
@@ -91,7 +87,7 @@ def test_a_line_put_up_after_a_tap_does_not_wait(viewer, page):
     """vwStatus is what puts "Opening document…" up once a password has been entered."""
     stretch_the_wait(page)
     hold_the_document(page)
-    viewer("text.html", "plain.txt")
+    viewer("docx.html", "report.docx")
     page.wait_for_function("() => typeof vwStatus === 'function'", timeout=15000)
     assert not showing(page)
     page.evaluate("() => vwStatus('Opening document…')")
@@ -144,14 +140,6 @@ def watch_the_read(page):
   vwFetchDoc = function (kind) {
     return fetchDoc(kind).then(function (doc) { note(); return doc; });
   };
-  var openText = vwOpenText;
-  vwOpenText = function () {
-    return openText().then(function (doc) {
-      var next = doc.next;
-      doc.next = function () { return next().then(function (p) { note(); return p; }); };
-      return doc;
-    });
-  };
   // PPTXjs fetches the deck itself and reads it as soon as FileReaderJS hands it over
   if (window.FileReaderJS) {
     var setupBlob = FileReaderJS.setupBlob;
@@ -171,7 +159,7 @@ def watch_the_read(page):
 
 
 @pytest.mark.parametrize(
-    "html", ["xlsx.html", "docx.html", "pptx.html", "md.html", "text.html", "prose.html"])
+    "html", ["xlsx.html", "docx.html", "pptx.html", "prose.html"])
 def test_a_document_that_takes_a_while_to_read_shows_the_card_while_it_is_read(
         viewer, page, made, fixture_path, html):
     """
@@ -184,8 +172,6 @@ def test_a_document_that_takes_a_while_to_read_shows_the_card_while_it_is_read(
         "xlsx.html": lambda: padded(made, fixture_path, "big.xlsx", "budget.xlsx"),
         "docx.html": lambda: padded(made, fixture_path, "big.docx", "report.docx"),
         "pptx.html": lambda: padded(made, fixture_path, "big.pptx", "deck.pptx"),
-        "md.html": lambda: made("big.md", "# Notes\n\n" + "A line of notes.\n" * 100_000),
-        "text.html": lambda: made("big.txt", "A line of text.\n" * 100_000),
         "prose.html": lambda: made("big.rtf", "{\\rtf1\\ansi " + "A line of text.\\par\n" * 80_000 + "}"),
     }[html]()
     watch_the_read(page)
@@ -194,8 +180,7 @@ def test_a_document_that_takes_a_while_to_read_shows_the_card_while_it_is_read(
     assert page.evaluate("() => window.cardWhileReading") is True
 
 
-# Not the model, which is streamed rather than fetched whole: test_model.py times its card
-@pytest.mark.parametrize("html, fixture", [p for p in OPENING[1:] if p[0] != "model.html"])
+@pytest.mark.parametrize("html, fixture", OPENING)
 def test_a_small_document_is_still_read_inside_the_hold(viewer, page, html, fixture):
     """And one that reads in a moment still never shows it."""
     watch_the_read(page)

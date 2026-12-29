@@ -16,7 +16,7 @@ import org.junit.runner.RunWith
  * The format list exists in four places, and they drift.
  *
  * [FileKind] routes a file once it is open. The manifest's two intent filters
- * decide whether Gander is offered in the share sheet at all. The welcome grid
+ * decide whether Gander Office is offered in the share sheet at all. The welcome grid
  * names the kinds, and a string in strings.xml describes that grid to a screen
  * reader. Adding a format touches all four, and forgetting one is silent: the
  * app either never appears in the chooser, or appears and then says it cannot
@@ -32,20 +32,6 @@ class FormatRegistryTest {
 
     private companion object {
         val MANIFEST = File("src/main/AndroidManifest.xml").readText()
-
-        /**
-         * The Office types whose registered spelling is not all lower case. A filter matches a type
-         * case and all, and Android 10 and later report these in lower case, so each is claimed both ways.
-         */
-        val MACRO_ENABLED = mapOf(
-            "application/vnd.ms-word.document.macroEnabled.12" to FileKind.DOCX,
-            "application/vnd.ms-powerpoint.presentation.macroEnabled.12" to FileKind.PPTX,
-            "application/vnd.ms-excel.sheet.macroEnabled.12" to FileKind.XLSX,
-            "application/vnd.ms-excel.sheet.binary.macroEnabled.12" to FileKind.XLSX,
-        )
-
-        /** Not a format but the lack of one, claimed for a file an app knows only as binary. */
-        const val GENERIC_BINARY = "application/octet-stream"
 
         /** Every mimeType the manifest claims, in declaration order with duplicates. */
         fun claimedMimes(): List<String> =
@@ -122,92 +108,51 @@ class FormatRegistryTest {
     /**
      * A share with no filename, which is what a mail client or a chat app
      * routinely sends, arrives with a MIME type and nothing else. If the
-     * manifest claims a type that [FileKind.detect] cannot place, Gander
-     * offers itself in the chooser and then shows the unsupported card.
-     *
-     * Except application/octet-stream, which is not a format but the lack of
-     * one: it is what WhatsApp sends a file as when it has no name for its type,
-     * a .stl among them. Such a file comes with its name, and goes by that.
+     * manifest claims a type that [FileKind.detect] cannot place, Gander Office
+     * offers itself in the chooser and then shows the unsupported card. There
+     * are no wildcards and no generic-binary claim: Office only, exactly.
      */
     @Test
     fun everyFormatTheManifestClaimsCanBeRoutedByMimeAlone() {
-        val claimed = mimesFor("VIEW") - GENERIC_BINARY
-        val wildcards = claimed.filter { it.endsWith("/*") }
-        val exact = claimed.filterNot { it.endsWith("/*") }
-
-        // Wildcards are checked with a representative type each
-        val representative = mapOf(
-            "image/*" to "image/png",
-            "video/*" to "video/mp4",
-            "audio/*" to "audio/mpeg",
-            "text/*" to "text/plain",
-        )
-        wildcards.forEach { pattern ->
-            val mime = representative.getValue(pattern)
-            assertThat("$pattern via $mime: ${FileKind.detect("", mime)}")
-                .isNotEqualTo("$pattern via $mime: ${FileKind.UNSUPPORTED}")
-        }
-        exact.forEach { mime ->
+        val claimed = mimesFor("VIEW")
+        assertThat(claimed.none { it.endsWith("/*") }).isTrue()
+        claimed.forEach { mime ->
             assertThat("$mime routes to: ${FileKind.detect("", mime)}")
                 .isNotEqualTo("$mime routes to: ${FileKind.UNSUPPORTED}")
         }
     }
 
-    /**
-     * WhatsApp shares a .stl, and anything else it has no type for, as a generic
-     * binary. Without this Gander is left out of both the share sheet and Open with.
-     */
+    /** Nothing but the six Office types is claimed, in either filter. */
     @Test
-    fun aFileSentAsAGenericBinaryIsOffered() {
-        listOf(Intent.ACTION_VIEW, Intent.ACTION_SEND).forEach { action ->
-            assertWithMessage("$action offers the viewer for $GENERIC_BINARY")
-                .that(resolves(action, GENERIC_BINARY)).isTrue()
-        }
+    fun onlyTheSixOfficeTypesAreClaimed() {
+        assertThat(mimesFor("VIEW")).containsExactly(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "application/msword",
+            "application/vnd.ms-excel",
+            "application/vnd.ms-powerpoint",
+        )
     }
 
     /**
-     * And the other way: a format Gander can render but does not claim never
+     * And the other way: a format Gander Office can render but does not claim never
      * gets offered, so the reader has to go and find the file themselves.
      */
     @Test
     fun everyFormatWithARendererIsClaimedByTheManifest() {
         val claimed = mimesFor("VIEW")
         val shouldBeOffered = mapOf(
-            "application/pdf" to FileKind.PDF,
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 to FileKind.DOCX,
+            "application/msword" to FileKind.PROSE,
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 to FileKind.XLSX,
+            "application/vnd.ms-excel" to FileKind.XLSX,
             "application/vnd.openxmlformats-officedocument.presentationml.presentation"
                 to FileKind.PPTX,
-            "application/vnd.ms-excel" to FileKind.XLSX,
-            "application/epub+zip" to FileKind.EPUB,
-            "application/zip" to FileKind.ARCHIVE,
-            "application/x-zip-compressed" to FileKind.ARCHIVE,
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.template"
-                to FileKind.DOCX,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.template"
-                to FileKind.XLSX,
-            "application/vnd.openxmlformats-officedocument.presentationml.slideshow"
-                to FileKind.PPTX,
-            "application/vnd.openxmlformats-officedocument.presentationml.template"
-                to FileKind.PPTX,
-            "application/x-subrip" to FileKind.TEXT,
-            // What Android 10 and later call a .js, a .rb and a .sql
-            "application/javascript" to FileKind.TEXT,
-            "application/x-ruby" to FileKind.TEXT,
-            "application/x-sql" to FileKind.TEXT,
-            "model/stl" to FileKind.MODEL,
-            "model/x.stl-binary" to FileKind.MODEL,
-            "model/x.stl-ascii" to FileKind.MODEL,
-            "application/sla" to FileKind.MODEL,
-            // What Android calls a .stl, and so what a file manager sends one as
-            "application/vnd.ms-pki.stl" to FileKind.MODEL,
-            "application/dxf" to FileKind.DRAWING,
-            "application/x-dxf" to FileKind.DRAWING,
-        ) + MACRO_ENABLED.flatMap { (mime, kind) ->
-            listOf(mime to kind, mime.lowercase() to kind)
-        }
+            "application/vnd.ms-powerpoint" to FileKind.PROSE,
+        )
         shouldBeOffered.forEach { (mime, kind) ->
             assertThat("$mime claimed: ${mime in claimed}").isEqualTo("$mime claimed: true")
             assertThat(FileKind.detect("", mime)).isEqualTo(kind)
@@ -219,9 +164,9 @@ class FormatRegistryTest {
     // ---------------------------------------------------------------
 
     /**
-     * The first screen reads this sentence out in place of its nine tiles, so it has to
-     * name every kind, the ones behind ETC included. The when has no else, so a new kind
-     * doesn't compile until it says which words name it.
+     * The first screen reads this sentence out in place of its three tiles, so it has
+     * to name every kind. The when has no else, so a new kind doesn't compile until
+     * it says which words name it.
      */
     @Test
     fun theSentenceSayingWhatGanderOpensNamesEveryKind() {
@@ -229,21 +174,10 @@ class FormatRegistryTest {
         FileKind.values().forEach { kind ->
             // One list for each thing the kind covers; any word in it names that thing.
             val names: List<List<String>> = when (kind) {
-                FileKind.PDF, FileKind.PDF_SIMPLE -> listOf(listOf("pdf"))
                 FileKind.DOCX -> listOf(listOf("word"))
-                FileKind.PROSE -> listOf(listOf("opendocument"), listOf("rich text"))
+                FileKind.PROSE -> listOf(listOf("word"), listOf("powerpoint"))
                 FileKind.XLSX -> listOf(listOf("excel", "spreadsheet"))
                 FileKind.PPTX -> listOf(listOf("powerpoint", "slide", "presentation"))
-                FileKind.IMAGE, FileKind.IMAGE_WEB -> listOf(listOf("photo", "image", "picture"))
-                FileKind.PLAYER -> listOf(listOf("video"), listOf("audio", "music", "sound"))
-                FileKind.MD -> listOf(listOf("markdown"))
-                FileKind.HTML -> listOf(listOf("web page", "html"))
-                // Not plain "text", which "Rich Text" would answer for
-                FileKind.TEXT -> listOf(listOf("text file", "code"))
-                FileKind.MODEL -> listOf(listOf("3d model"))
-                FileKind.DRAWING -> listOf(listOf("cad drawing"))
-                FileKind.EPUB -> listOf(listOf("book", "epub"))
-                FileKind.ARCHIVE -> listOf(listOf("zip"))
                 FileKind.UNSUPPORTED -> emptyList()
             }
             names.forEach { words ->

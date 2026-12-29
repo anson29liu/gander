@@ -10,35 +10,17 @@ the page is not zoomed; the phone's zoom is tested on a page shaped like a phone
 
 import pytest
 
-from helpers import big_sheet, set_page_scale, wait_for_pdf, wait_until_done
+from helpers import big_sheet, set_page_scale, wait_until_done
 
 BAR = 56
 
 # Where each page's document begins
 FIRST = {
-    "pdf.html": "#pages .pg",
     "docx.html": ".docx-wrapper > section.docx",
     "pptx.html": "#result .slide",
     "xlsx.html": "#sheet",
-    "md.html": "#content",
-    "text.html": "#content",
     "prose.html": ".vw-paper > section",
-    # The strip above a chapter, which is where a book's page begins
-    "epub.html": "#epub-bar",
 }
-
-
-@pytest.fixture(scope="session")
-def one_page_pdf(tmp_path_factory):
-    from reportlab.lib.pagesizes import A4
-    from reportlab.pdfgen import canvas
-
-    target = tmp_path_factory.mktemp("short") / "one-page.pdf"
-    c = canvas.Canvas(str(target), pagesize=A4, invariant=1)
-    c.drawString(72, 760, "The only page")
-    c.showPage()
-    c.save()
-    return target
 
 
 @pytest.fixture
@@ -46,10 +28,7 @@ def opened(viewer, page):
     """A page with its document drawn, given room for a bar of [top] dp or none."""
     def open_doc(html, fixture, top=None, foot=None):
         viewer(html, fixture, top=top, foot=foot)
-        if html == "pdf.html":
-            wait_for_pdf(page)
-        else:
-            wait_until_done(page)
+        wait_until_done(page)
         return page
     return open_doc
 
@@ -70,11 +49,9 @@ def fits(page):
 
 
 @pytest.mark.parametrize("html,fixture", [
-    ("pdf.html", "six-pages.pdf"),
     ("docx.html", "word-pages.docx"),
     ("pptx.html", "deck.pptx"),
     ("prose.html", "letter.odt"),
-    ("text.html", "big.txt"),
     ("xlsx.html", "big.csv"),
 ])
 def test_a_long_document_begins_the_bars_height_further_down(opened, made, html, fixture):
@@ -88,19 +65,13 @@ def test_a_long_document_begins_the_bars_height_further_down(opened, made, html,
 
 
 @pytest.mark.parametrize("html,fixture", [
-    ("pdf.html", "one-page.pdf"),
     ("docx.html", "report.docx"),
     ("pptx.html", "lines.pptx"),
     ("prose.html", "short.rtf"),
     ("xlsx.html", "budget.xlsx"),
-    ("md.html", "notes.md"),
-    ("text.html", "plain.txt"),
-    ("epub.html", "harbour.epub"),
 ])
-def test_a_short_document_clears_the_bar_and_still_does_not_scroll(opened, made, one_page_pdf, html, fixture):
-    if fixture == "one-page.pdf":
-        fixture = one_page_pdf
-    elif fixture == "short.rtf":
+def test_a_short_document_clears_the_bar_and_still_does_not_scroll(opened, made, html, fixture):
+    if fixture == "short.rtf":
         fixture = made("short.rtf", r"{\rtf1\ansi A letter of one line.\par}")
     page = opened(html, fixture, top=BAR)
     assert first_top(page, html) >= BAR
@@ -108,7 +79,7 @@ def test_a_short_document_clears_the_bar_and_still_does_not_scroll(opened, made,
 
 
 def test_a_page_given_no_room_leaves_none(opened):
-    page = opened("pdf.html", "six-pages.pdf")
+    page = opened("docx.html", "word-pages.docx")
     assert room(page) == ""
     assert page.evaluate("() => getComputedStyle(document.body).paddingTop") == "0px"
 
@@ -142,23 +113,23 @@ def phone(browser):
 
 def test_the_room_is_the_bars_height_on_a_phones_screen(phone, server, widescreen_deck):
     """
-    pdf.html lays out at 980 CSS px and the WebView zooms that to the phone's width, so a dp is
+    docx.html lays out at 980 CSS px and the WebView zooms that to the phone's width, so a dp is
     over two CSS px there. A widescreen deck is wider than 980, and the page zooms further out
-    once its slides are in. text.html declares the phone's width and is not zoomed.
+    once its slides are in. prose.html declares the phone's width and is not zoomed.
     """
-    cases = (("pdf.html", "six-pages.pdf"), ("pptx.html", widescreen_deck), ("text.html", "plain.txt"))
+    cases = (("docx.html", "word-pages.docx"), ("pptx.html", widescreen_deck), ("prose.html", "legacy.doc"))
     for html, fixture in cases:
         server.show(fixture)
         phone.goto(server.url(html, top=BAR))
-        wait_for_pdf(phone) if html == "pdf.html" else wait_until_done(phone)
+        wait_until_done(phone)
         if html == "pptx.html":
             assert phone.evaluate("() => innerWidth") > 1200, "the deck should have zoomed the page out"
         assert on_screen(phone) == pytest.approx(BAR, abs=0.5), html
 
     # Turned on its side, a dp is fewer of the page's CSS px
-    server.show("six-pages.pdf")
-    phone.goto(server.url("pdf.html", top=BAR))
-    wait_for_pdf(phone)
+    server.show("word-pages.docx")
+    phone.goto(server.url("docx.html", top=BAR))
+    wait_until_done(phone)
     phone.set_viewport_size({"width": 891, "height": 411})
     phone.wait_for_function(f"() => Math.abs(({ON_SCREEN})() - {BAR}) < 0.5", timeout=5000)
 
@@ -175,7 +146,7 @@ def on_screen(page):
 
 
 def test_a_pinch_leaves_the_room_as_it_was(opened):
-    page = opened("pdf.html", "six-pages.pdf", top=BAR)
+    page = opened("docx.html", "word-pages.docx", top=BAR)
     before = room(page)
     assert set_page_scale(page, 2) > 1.5
     page.wait_for_timeout(200)
@@ -183,24 +154,14 @@ def test_a_pinch_leaves_the_room_as_it_was(opened):
 
 
 def test_the_channel_changes_the_room_for_the_search_bar(opened, port):
-    page = opened("pdf.html", "six-pages.pdf", top=BAR)
-    before = first_top(page, "pdf.html")
+    page = opened("docx.html", "word-pages.docx", top=BAR)
+    before = first_top(page, "docx.html")
     channel = port()
 
     channel.send("t112")
     page.wait_for_function("() => getComputedStyle(document.documentElement)"
                            ".getPropertyValue('--vw-top') === '112px'")
-    assert first_top(page, "pdf.html") == pytest.approx(before + 112 - BAR, abs=1)
-
-
-def test_go_to_page_puts_the_page_just_below_the_bar(opened, port):
-    page = opened("pdf.html", "six-pages.pdf", top=BAR)
-    channel = port()
-    channel.go_to_page(4)
-    page.wait_for_function(
-        "() => Math.abs(document.querySelectorAll('#pages .pg')[3].getBoundingClientRect().top - 56) < 1",
-        timeout=10000,
-    )
+    assert first_top(page, "docx.html") == pytest.approx(before + 112 - BAR, abs=1)
 
 
 def test_go_to_page_in_a_word_document_puts_it_just_below_the_bar(opened, port):
@@ -231,10 +192,10 @@ def test_a_sheets_column_letters_follow_the_bar_pixel_for_pixel(opened, port, ma
 
 
 def test_a_zoomed_out_page_hears_how_much_of_the_bar_has_gone_in_its_own_px(phone, server):
-    """pdf.html is wider than a phone and zoomed out to fit, so a dp is more than one of its px."""
-    server.show("six-pages.pdf")
-    phone.goto(server.url("pdf.html", top=BAR))
-    wait_for_pdf(phone)
+    """docx.html is wider than a phone and zoomed out to fit, so a dp is more than one of its px."""
+    server.show("word-pages.docx")
+    phone.goto(server.url("docx.html", top=BAR))
+    wait_until_done(phone)
     phone.evaluate("() => vwBarSaid('b20')")
     assert phone.evaluate(
         "() => parseFloat(getComputedStyle(document.documentElement)"
@@ -243,7 +204,7 @@ def test_a_zoomed_out_page_hears_how_much_of_the_bar_has_gone_in_its_own_px(phon
 
 
 def test_the_bars_words_are_not_taken_for_a_search(opened, port):
-    page = opened("text.html", "plain.txt", top=BAR)
+    page = opened("docx.html", "report.docx", top=BAR)
     channel = port()
     channel.send("t80")
     channel.send("b12")
@@ -291,12 +252,8 @@ def test_a_sheet_with_one_tab_keeps_its_last_row_clear_of_the_buttons(viewer, pa
 
 # Where each page's document ends
 LAST = {
-    "pdf.html": "#pages .pg",
     "docx.html": ".docx-wrapper > section.docx",
     "pptx.html": "#result .slide",
-    "md.html": "#content",
-    "text.html": "#content",
-    "html.html": "#content",
     "prose.html": ".vw-paper > section",
 }
 
@@ -312,23 +269,16 @@ def last_bottom(page, html):
 
 
 def long_fixture(made, html, fixture):
-    if fixture == "big.txt":
-        return made("big.txt", "\n".join(f"Line {n}" for n in range(1, 400)))
-    if fixture == "long.md":
-        return made("long.md", LONG_TEXT)
-    if fixture == "long.html":
-        return made("long.html", "<html><body>" + "".join(f"<p>Paragraph {n}</p>" for n in range(1, 200)) + "</body></html>")
+    if fixture == "long.rtf":
+        body = "\\par ".join(f"Paragraph {n} of a long document." for n in range(1, 150))
+        return made("long.rtf", "{\\rtf1\\ansi " + body + "}")
     return fixture
 
 
 @pytest.mark.parametrize("html,fixture", [
-    ("pdf.html", "six-pages.pdf"),
     ("docx.html", "word-pages.docx"),
     ("pptx.html", "deck.pptx"),
-    ("prose.html", "letter.odt"),
-    ("text.html", "big.txt"),
-    ("md.html", "long.md"),
-    ("html.html", "long.html"),
+    ("prose.html", "long.rtf"),
 ])
 def test_the_end_of_a_long_document_scrolls_clear_of_the_navigation_bar(opened, made, html, fixture):
     """
@@ -343,7 +293,7 @@ def test_the_end_of_a_long_document_scrolls_clear_of_the_navigation_bar(opened, 
 
 def test_the_room_at_the_end_stays_while_the_buttons_are_hidden(opened, made, port):
     """So the document's length never changes under the reader as the bars come and go."""
-    page = opened("text.html", long_fixture(made, "text.html", "big.txt"), top=BAR, foot=FOOT)
+    page = opened("prose.html", long_fixture(made, "prose.html", "long.rtf"), top=BAR, foot=FOOT)
     before = page.evaluate("() => document.documentElement.scrollHeight")
     channel = port()
     channel.send("f0")
@@ -353,24 +303,19 @@ def test_the_room_at_the_end_stays_while_the_buttons_are_hidden(opened, made, po
 
 
 @pytest.mark.parametrize("html,fixture", [
-    ("pdf.html", "one-page.pdf"),
     ("docx.html", "report.docx"),
     ("pptx.html", "lines.pptx"),
     ("prose.html", "short.rtf"),
-    ("md.html", "notes.md"),
-    ("text.html", "plain.txt"),
 ])
-def test_a_short_document_given_room_for_the_buttons_still_does_not_scroll(opened, made, one_page_pdf, html, fixture):
-    if fixture == "one-page.pdf":
-        fixture = one_page_pdf
-    elif fixture == "short.rtf":
+def test_a_short_document_given_room_for_the_buttons_still_does_not_scroll(opened, made, html, fixture):
+    if fixture == "short.rtf":
         fixture = made("short.rtf", r"{\rtf1\ansi A letter of one line.\par}")
     page = opened(html, fixture, top=BAR, foot=FOOT)
     assert fits(page)
 
 
 def test_a_printout_leaves_no_room_for_the_buttons(opened):
-    page = opened("pdf.html", "six-pages.pdf", top=BAR, foot=FOOT)
+    page = opened("docx.html", "report.docx", top=BAR, foot=FOOT)
     page.emulate_media(media="print")
     assert page.evaluate("() => getComputedStyle(document.body).paddingBottom") == "0px"
 

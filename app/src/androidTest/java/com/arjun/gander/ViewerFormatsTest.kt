@@ -1,9 +1,5 @@
 package com.arjun.gander
 
-import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.assertion.ViewAssertions.matches
-import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
-import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.espresso.web.assertion.WebViewAssertions.webMatches
 import androidx.test.espresso.web.sugar.Web.onWebView
 import androidx.test.espresso.web.webdriver.DriverAtoms.findElement
@@ -11,16 +7,14 @@ import androidx.test.espresso.web.webdriver.DriverAtoms.getText
 import androidx.test.espresso.web.webdriver.Locator
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
-import com.google.common.truth.Truth.assertThat
 import org.hamcrest.Matchers.containsString
-import org.hamcrest.Matchers.not
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * One document of every format, opened end to end on a device.
+ * One document of every Office format, opened end to end on a device.
  *
  * Deliberately shallow: each of these renders a real file with the real
  * library inside the real WebView, and asserts that something recognisable
@@ -56,64 +50,20 @@ class ViewerFormatsTest {
         expect("budget.xlsx", "#sheet", "Surveying")
 
     @Test
-    fun aCsvRendersAsASpreadsheetRatherThanText() =
-        expect("budget.csv", "#sheet", "Surveying")
-
-    @Test
     fun aSlideDeckRenders() =
         expect("deck.pptx", "#result", "Willowmere")
 
+    /** A format this fork does not open gets the card, with no way into a text viewer. */
     @Test
-    fun plainTextRenders() =
-        expect("plain.txt", "#content", "Plain text")
-
-    /**
-     * The space after the colon is only there if the formatter ran: the fixture
-     * is written with no spacing at all. Worth a device test as well as the
-     * browser ones for the same reason the sanitiser below is, that the WebView
-     * is where it actually runs.
-     */
-    @Test
-    fun aJsonFileIsLaidOutOnTheDevice() =
-        expect("snapshot.json", "#content", "\"app\": \"com.example.reader\"")
-
-    /**
-     * Markdown is untrusted input and DOMPurify is what stands between it and
-     * the DOM. Worth one device test as well as the browser one, because the
-     * WebView is where it would actually matter.
-     */
-    @Test
-    fun markdownRendersAndIsSanitisedOnTheDevice() {
-        openFixture("notes.md").use {
-            onWebView()
-                .withElement(findElement(Locator.CSS_SELECTOR, "#content"))
-                .check(webMatches(getText(), containsString("Willowmere site notes")))
-                .check(webMatches(getText(), not(containsString("window.__xss"))))
-        }
-    }
-
-    /** A file of no known format whose bytes are not text gets the card, and its offer. */
-    @Test
-    fun anUnknownFormatThatIsNotTextOffersToShowItAsText() {
+    fun anUnsupportedFormatGetsTheCard() {
         openFixture("opaque.xyz").use {
             onWebView()
-                .withElement(findElement(Locator.ID, "asText"))
-                .check(webMatches(getText(), containsString("View as text")))
+                .withElement(findElement(Locator.CSS_SELECTOR, "body"))
+                .check(webMatches(getText(), containsString("Word, Excel and PowerPoint")))
         }
     }
 
-    /** One that reads as text opens as text with no card to tap through, and says so under its name. Issue #51. */
-    @Test
-    fun anUnknownFormatThatReadsAsTextOpensAsText() {
-        openFixture("unknown.xyz").use {
-            onWebView()
-                .withElement(findElement(Locator.CSS_SELECTOR, "#content"))
-                .check(webMatches(getText(), containsString("0123456789")))
-            onView(withText(R.string.unknown_shown_as_text)).check(matches(isDisplayed()))
-        }
-    }
-
-    // The three formats read by Gander's own code rather than a library, on the
+    // The legacy formats read by Gander's own code rather than a library, on the
     // one page that asks the file's bytes which it is
 
     @Test
@@ -126,59 +76,6 @@ class ViewerFormatsTest {
         expect("word-package.doc", "#container", "Willowmere package marker")
 
     @Test
-    fun anOpenDocumentTextRenders() =
-        expect("letter.odt", "#container", "Field Survey")
-
-    @Test
-    fun aRichTextFileRenders() =
-        expect("memo.rtf", "#container", "Field Survey")
-
-    // A book's chapter is drawn in a shadow tree, which this cannot see into, so it reads
-    // the strip above it: that names the chapter once the zip, the book's list of chapters
-    // and its contents have all been read.
-    @Test
-    fun aBookOpensAtItsFirstChapter() =
-        expect("harbour.epub", "#epub-where", "Title page")
-
-    /**
-     * WebGL on the device's own graphics driver, which no browser test stands in for. The
-     * page says what it drew, and the pixels are read back off the graphics card in the same
-     * task as a fresh draw, since nothing keeps a finished frame any longer than that.
-     */
-    @Test
-    fun aThreeDModelIsDrawn() {
-        openFixture("bracket.stl").use { scenario ->
-            WebViewProbe.await(
-                scenario,
-                "document.getElementById('model').getAttribute('data-state') === 'drawn'",
-                "the model to be drawn"
-            )
-            assertThat(WebViewProbe.text(scenario, "document.getElementById('size').textContent"))
-                .isEqualTo("40 × 20 × 30 mm")
-            val share = WebViewProbe.eval(scenario, MODEL_SHARE)?.toDoubleOrNull()
-            assertThat(share).isNotNull()
-            // Some of the screen and not all of it: a blank canvas is 0, a flooded one near 1
-            assertThat(share!!).isGreaterThan(0.02)
-            assertThat(share).isLessThan(0.9)
-        }
-    }
-
-    private companion object {
-        /** The share of the canvas that is not the ground, from every fourth pixel. */
-        const val MODEL_SHARE = """(function () {
-            vwModelDraw();
-            var c = document.getElementById('model');
-            var gl = c.getContext('webgl');
-            var px = new Uint8Array(c.width * c.height * 4);
-            gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, px);
-            var g = vwModelGround.map(function (v) { return Math.round(v * 255); });
-            var model = 0, seen = 0;
-            for (var i = 0; i < px.length; i += 16) {
-              seen++;
-              if (Math.abs(px[i] - g[0]) + Math.abs(px[i + 1] - g[1]) +
-                  Math.abs(px[i + 2] - g[2]) > 30) model++;
-            }
-            return model / seen;
-        })()"""
-    }
+    fun anOlderPowerPointRendersAsAnOutline() =
+        expect("outline.ppt", "#container", "Field Survey")
 }

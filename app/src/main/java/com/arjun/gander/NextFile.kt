@@ -17,16 +17,13 @@ internal data class Neighbours(val previous: ChildDoc?, val next: ChildDoc?) {
 }
 
 /**
- * Whether the viewer steps to [this] on the way through a folder: a file Gander has a viewer for.
- * Not a photo, since a folder's photos are swiped through on their own and the photo viewer has
- * no Next file to step on from, nor a .zip, whose list of what is inside has its own way back.
- * Nor a file of no format Gander knows, which may or may not read as text.
+ * Whether the viewer steps to [this] on the way through a folder: an Office file, which is
+ * the only kind Gander Office has a viewer for.
  */
 internal fun ChildDoc.isSteppedTo(): Boolean {
     if (mime == MIME_DIR) return false
     val kind = FileKind.detect(name.substringAfterLast('.', "").lowercase(), mime.ifEmpty { null })
-    return kind != FileKind.UNSUPPORTED && kind != FileKind.IMAGE && kind != FileKind.IMAGE_WEB &&
-        kind != FileKind.ARCHIVE
+    return kind != FileKind.UNSUPPORTED
 }
 
 /**

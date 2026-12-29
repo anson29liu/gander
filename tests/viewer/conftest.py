@@ -15,12 +15,6 @@ from server import FIXTURES, ViewerServer  # noqa: E402
 
 def pytest_addoption(parser):
     parser.addoption(
-        "--update-goldens",
-        action="store_true",
-        default=False,
-        help="Rewrite the reference screenshots instead of comparing against them.",
-    )
-    parser.addoption(
         "--shard",
         metavar="N/OF",
         help="Run one share of the tests, such as 2/6, for CI to run the shares side by side.",
@@ -45,11 +39,6 @@ def pytest_collection_modifyitems(config, items):
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
-        "visual: compares against a reference screenshot; Linux only, because "
-        "text rasterises differently on macOS.",
-    )
-    config.addinivalue_line(
-        "markers",
         "refusals_expected: the test provokes the page's policy on purpose, so the "
         "check that nothing was refused is left to the test.",
     )
@@ -57,8 +46,7 @@ def pytest_configure(config):
 
 # Every page runs under the Content Security Policy in ViewerPolicy.kt. When a renderer
 # needs something the policy forbids, nothing fails loudly: the browser refuses it,
-# reports it to this event, and the page carries on without it, a picture short or the
-# pdf.js worker gone. So every test that drives a page also fails if anything at all was
+# reports it to this event, and the page carries on without it, a picture short. So every test that drives a page also fails if anything at all was
 # refused, which makes the whole suite the check that the policy and the renderers agree.
 POLICY_WATCH = """
 window.__vwRefused = [];
@@ -99,11 +87,11 @@ def viewer(page, server):
     """
     Opens a viewer page the way ViewerActivity would, and answers the page.
 
-        viewer("pdf.html", "six-pages.pdf")
+        viewer("docx.html", "report.docx")
     """
-    def open_page(html, fixture=None, ranged=False, status=0, encoding=None, **params):
+    def open_page(html, fixture=None, ranged=False, status=0, **params):
         if fixture is not None:
-            server.show(fixture, ranged=ranged, status=status, encoding=encoding)
+            server.show(fixture, ranged=ranged, status=status)
         page.goto(server.url(html, **params))
         return page
 
@@ -155,30 +143,6 @@ def main_part():
     return read
 
 
-@pytest.fixture(scope="session")
-def big_pdf(tmp_path_factory):
-    """
-    A document large enough that pdf.js genuinely fetches it in pieces.
-
-    Built rather than committed: it is a few megabytes, and the point of it is
-    only its size. Ranged loading starts at 16 MB in the app, but what is being
-    tested here is that pdf.js asks for ranges at all, which it does as soon as
-    the file is big enough not to be worth reading whole.
-    """
-    from reportlab.lib.pagesizes import A4
-    from reportlab.pdfgen import canvas
-
-    target = tmp_path_factory.mktemp("big") / "many-pages.pdf"
-    c = canvas.Canvas(str(target), pagesize=A4, invariant=1)
-    for n in range(1, 301):
-        c.setFont("Helvetica-Bold", 16)
-        c.drawString(72, 760, f"Section {n}")
-        c.setFont("Helvetica", 10)
-        for line in range(40):
-            c.drawString(72, 720 - line * 16, f"Page {n}, line {line}, padding to give the file some size.")
-        c.showPage()
-    c.save()
-    return target
 
 
 @pytest.fixture(scope="session")

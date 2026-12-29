@@ -1,7 +1,5 @@
 package com.arjun.gander
 
-import android.os.Build
-import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
@@ -11,7 +9,6 @@ import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -44,44 +41,11 @@ class PrintDeviceTest {
     }
 
     @Test
-    fun aPdfGoesToThePrintScreen() {
-        openFixture("six-pages.pdf").use { scenario ->
-            WebViewProbe.await(scenario, "document.querySelector('#pages .pg canvas')", "the first page")
-            tapPrint()
-            assertThat(awaitTop { it == PRINT_SCREEN }).isEqualTo(PRINT_SCREEN)
-        }
-    }
-
-    /** The simple view prints the file itself, as pdf.js's page does: see PrintRoute.FILE. */
-    @Test
-    fun aPdfInTheSimpleViewGoesToThePrintScreen() {
-        assumeTrue(PdfRenderClient.containedOn(Build.VERSION.SDK_INT))
-        val simple = DeviceFixtures.viewIntent("six-pages.pdf")
-            .putExtra(ViewerActivity.EXTRA_SIMPLE_VIEW, true)
-        ActivityScenario.launch<ViewerActivity>(simple).use { scenario ->
-            WebViewProbe.await(scenario, "document.querySelector('#pages .pg > img')", "the first page")
-            tapPrint()
-            assertThat(awaitTop { it == PRINT_SCREEN }).isEqualTo(PRINT_SCREEN)
-        }
-    }
-
-    @Test
     fun aWordFileGoesToThePrintScreen() {
         openFixture("report.docx").use { scenario ->
             WebViewProbe.await(scenario, "document.querySelector('section.docx')", "the document")
             tapPrint()
             assertThat(awaitTop { it == PRINT_SCREEN }).isEqualTo(PRINT_SCREEN)
-        }
-    }
-
-    /** Android's printing can't open it, so the viewer says so and stays. */
-    @Test
-    fun aPdfWithAPasswordStaysInTheViewer() {
-        openFixture("encrypted.pdf").use { scenario ->
-            awaitPrintLocked(scenario)
-            tapPrint()
-            Thread.sleep(3_000)
-            assertThat(topPackage()).isEqualTo(instrumentation.targetContext.packageName)
         }
     }
 

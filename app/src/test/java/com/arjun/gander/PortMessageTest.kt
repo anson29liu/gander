@@ -9,7 +9,7 @@ import org.junit.Test
  * boundary, so it is tested as one: everything that is not exactly a message
  * has to come back null.
  *
- * The other half of this contract is asserted in tests/viewer/test_pdf_search.py,
+ * The other half of this contract is asserted in tests/viewer/test_channel.py,
  * which drives the real page over a real MessageChannel and checks the strings
  * it emits match the shapes read here.
  */
@@ -89,42 +89,6 @@ class PortMessageTest {
     }
 
     // ---------------------------------------------------------------
-    // Inbound: a PDF that asked for a password
-    // ---------------------------------------------------------------
-
-    @Test
-    fun aLockedMessageIsRead() {
-        assertThat(parsePortMessage("locked")).isEqualTo(PortMessage.Locked)
-    }
-
-    /** One exact word, so nothing a page sends by accident reads as it. */
-    @Test
-    fun onlyTheExactWordIsLocked() {
-        assertThat(parsePortMessage("Locked")).isNull()
-        assertThat(parsePortMessage("locked ")).isNull()
-        assertThat(parsePortMessage(" locked")).isNull()
-        assertThat(parsePortMessage("locked 1 0")).isNull()
-    }
-
-    // ---------------------------------------------------------------
-    // Inbound: the card's button for the simple view
-    // ---------------------------------------------------------------
-
-    @Test
-    fun theAskForTheSimpleViewIsRead() {
-        assertThat(parsePortMessage("simple")).isEqualTo(PortMessage.SimpleView)
-    }
-
-    /** One exact word, as "locked" is. */
-    @Test
-    fun onlyTheExactWordAsksForTheSimpleView() {
-        assertThat(parsePortMessage("Simple")).isNull()
-        assertThat(parsePortMessage("simple ")).isNull()
-        assertThat(parsePortMessage("simpler")).isNull()
-        assertThat(parsePortMessage("simple 1 0")).isNull()
-    }
-
-    // ---------------------------------------------------------------
     // Inbound: the card saying the document could not be shown, and its button
     // ---------------------------------------------------------------
 
@@ -143,28 +107,7 @@ class PortMessageTest {
     }
 
     // ---------------------------------------------------------------
-    // Inbound: a PDF whose pages are pinched smaller than the screen
-    // ---------------------------------------------------------------
-
-    @Test
-    fun whetherThePagesAreShrunkIsRead() {
-        assertThat(parsePortMessage("shrunk 1")).isEqualTo(PortMessage.Shrunk(true))
-        assertThat(parsePortMessage("shrunk 0")).isEqualTo(PortMessage.Shrunk(false))
-    }
-
-    /** Two exact messages, as "locked" is one. */
-    @Test
-    fun onlyTheExactWordsSayThePagesAreShrunk() {
-        assertThat(parsePortMessage("shrunk 2")).isNull()
-        assertThat(parsePortMessage("shrunk")).isNull()
-        assertThat(parsePortMessage("shrunk 1 ")).isNull()
-        assertThat(parsePortMessage("Shrunk 1")).isNull()
-        assertThat(parsePortMessage("shrunk 0.5")).isNull()
-        assertThat(parsePortMessage("shrunk 1 0")).isNull()
-    }
-
-    // ---------------------------------------------------------------
-    // Inbound: a book's place, what is open over it, and whether it reflows
+    // Inbound: a document's place, and what is open over it
     // ---------------------------------------------------------------
 
     @Test
@@ -173,9 +116,9 @@ class PortMessageTest {
         assertThat(parsePortMessage("at 0 0")).isEqualTo(PortMessage.Place(0, 0))
     }
 
-    /** Chapters and what is past in them both count from nought, and neither is ever less. */
+    /** Stretches and what is past in them both count from nought, and neither is ever less. */
     @Test
-    fun aPlaceThatCouldNotBeInABookIsDropped() {
+    fun aPlaceThatCouldNotBeInADocumentIsDropped() {
         assertThat(parsePortMessage("at -1 5")).isNull()
         assertThat(parsePortMessage("at 2 -5")).isNull()
         assertThat(parsePortMessage("at 2 x")).isNull()
@@ -186,22 +129,22 @@ class PortMessageTest {
     }
 
     @Test
-    fun whatIsOpenOverTheBookAndWhetherItReflowsAreRead() {
+    fun whatIsOpenOverTheDocumentIsRead() {
         assertThat(parsePortMessage("cover 1")).isEqualTo(PortMessage.Covered(true))
         assertThat(parsePortMessage("cover 0")).isEqualTo(PortMessage.Covered(false))
-        assertThat(parsePortMessage("reflow 1")).isEqualTo(PortMessage.Reflows(true))
-        assertThat(parsePortMessage("reflow 0")).isEqualTo(PortMessage.Reflows(false))
     }
 
-    /** Each of the four is one exact message, as "locked" is. */
+    /** Each is one exact message, and the words of formats this fork dropped say nothing. */
     @Test
     fun onlyTheExactWordsAreThose() {
         assertThat(parsePortMessage("cover 2")).isNull()
         assertThat(parsePortMessage("cover")).isNull()
         assertThat(parsePortMessage("cover 1 ")).isNull()
         assertThat(parsePortMessage("Cover 1")).isNull()
-        assertThat(parsePortMessage("reflow yes")).isNull()
-        assertThat(parsePortMessage("reflow 1 0")).isNull()
+        // Upstream's PDF/book messages are not read here.
+        for (gone in listOf("locked", "simple", "shrunk 1", "shrunk 0", "reflow 1", "reflow 0")) {
+            assertThat(parsePortMessage(gone)).isNull()
+        }
     }
 
     // ---------------------------------------------------------------

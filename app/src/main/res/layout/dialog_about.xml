@@ -82,6 +82,27 @@
             android:layout_marginTop="16dp" />
 
         <LinearLayout
+            android:id="@+id/aboutCheckUpdate"
+            style="@style/Widget.Gander.About.Row">
+
+            <TextView
+                style="@style/Widget.Gander.About.Row.Title"
+                android:text="@string/about_check_update" />
+
+            <TextView
+                style="@style/Widget.Gander.About.Row.Subtitle"
+                android:text="@string/about_check_update_detail" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/aboutUpdateStatus"
+            style="@style/Widget.Gander.About.Body"
+            android:layout_marginTop="6dp"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            android:visibility="gone" />
+
+        <LinearLayout
             android:id="@+id/aboutFileTypes"
             style="@style/Widget.Gander.About.Row">
 

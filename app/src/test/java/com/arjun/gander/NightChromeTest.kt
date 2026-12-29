@@ -34,7 +34,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
 /**
- * The viewer around a PDF in night mode, on a phone set to light and on one set to dark.
+ * The viewer around a Word document in night mode, on a phone set to light and on one set to dark.
  *
  * The WebView is Robolectric's shadow and cannot open a message channel, so the night mode item
  * stays hidden here and the switch is driven through [NightChrome] itself. Opening dark is tested
@@ -51,7 +51,6 @@ class NightChromeTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         FixtureProvider.install()
-        Thumbs.resetForTests()
     }
 
     private fun open(fixture: String): ViewerActivity {
@@ -105,9 +104,9 @@ class NightChromeTest {
     }
 
     @Test
-    fun aPdfOpenedInNightModeOpensWithTheViewerDark() {
+    fun aWordDocumentOpenedInNightModeOpensWithTheViewerDark2() {
         Settings.setNight(context, true)
-        val parts = open("six-pages.pdf").parts()
+        val parts = open("report.docx").parts()
 
         // The frame is black, as the page is: issue #41
         assertThat(parts.toolbar).isEqualTo(Color.BLACK)
@@ -124,8 +123,8 @@ class NightChromeTest {
     }
 
     @Test
-    fun withNightModeOffAPdfOpensAsThePhoneHasIt() {
-        val parts = open("six-pages.pdf").parts()
+    fun withNightModeOffAWordDocumentOpensAsThePhoneHasIt() {
+        val parts = open("report.docx").parts()
 
         assertThat(parts.toolbar).isEqualTo(context.color(R.color.gander_surface))
         assertThat(parts.behindTheBars).isEqualTo(context.color(R.color.gander_surface))
@@ -138,8 +137,8 @@ class NightChromeTest {
     @Test
     fun aWordDocumentOpenedInNightModeOpensWithTheViewerDark() {
         Settings.setNight(context, true)
-        // Word's own format, and an .odt, which the prose page draws
-        for (fixture in listOf("report.docx", "letter.odt")) {
+        // Word's own format, a legacy .doc on the prose page, and a sheet
+        for (fixture in listOf("report.docx", "legacy.doc", "budget.xlsx")) {
             val parts = open(fixture).parts()
 
             assertWithMessage(fixture).that(parts.toolbar).isEqualTo(Color.BLACK)
@@ -152,8 +151,8 @@ class NightChromeTest {
     @Test
     fun nightModeLeavesTheOtherFormatsAsThePhoneHasThem() {
         Settings.setNight(context, true)
-        // A photo is dark around whatever night mode says, as a video is: see OverChromeTest
-        for (fixture in listOf("plain.txt", "notes.md", "bracket.stl")) {
+        // Formats this fork does not open keep the phone's colours on their card
+        for (fixture in listOf("plain.txt", "notes.md", "bracket.stl", "deck.pptx")) {
             val parts = open(fixture).parts()
             assertThat(parts.behindTheBars).isEqualTo(context.color(R.color.gander_surface))
             assertThat(parts.searchBar).isEqualTo(context.color(R.color.gander_surface))
@@ -163,7 +162,7 @@ class NightChromeTest {
 
     @Test
     fun turningItOffPutsEveryPartBackAsItWas() {
-        val viewer = open("six-pages.pdf")
+        val viewer = open("report.docx")
         val asPhone = viewer.parts()
         val chrome = NightChrome(viewer)
 
@@ -193,7 +192,7 @@ class NightChromeTest {
      */
     @Test
     fun theMenuOpensAsThePhoneHasItAgainOnceNightModeIsOff() {
-        val viewer = open("six-pages.pdf")
+        val viewer = open("report.docx")
         val chrome = NightChrome(viewer)
         val asPhone = viewer.menuAsItOpens()
 
@@ -213,7 +212,7 @@ class NightChromeTest {
     @Test
     @Config(qualifiers = "night")
     fun onAPhoneSetToDarkNightModeTurnsOnlyTheFrameBlack() {
-        val viewer = open("six-pages.pdf")
+        val viewer = open("report.docx")
         val asPhone = viewer.parts()
         val chrome = NightChrome(viewer)
 
@@ -236,7 +235,7 @@ class NightChromeTest {
     // light palette is a near-black brown, and the text it covered measured 3.5:1
     @Test
     fun selectedTextInTheSearchBoxStaysReadable() {
-        val box = open("six-pages.pdf").findViewById<EditText>(R.id.searchInput)
+        val box = open("report.docx").findViewById<EditText>(R.id.searchInput)
         assertThat(box.selectedTextContrast(context.color(R.color.gander_surface))).isAtLeast(4.5)
     }
 
@@ -244,13 +243,13 @@ class NightChromeTest {
     @Test
     @Config(qualifiers = "night")
     fun onAPhoneSetToDarkSelectedTextInTheSearchBoxStaysReadable() {
-        val box = open("six-pages.pdf").findViewById<EditText>(R.id.searchInput)
+        val box = open("report.docx").findViewById<EditText>(R.id.searchInput)
         assertThat(box.selectedTextContrast(context.color(R.color.gander_surface))).isAtLeast(4.5)
     }
 
     @Test
     fun dialogsOverAPageInNightModeAreBuiltOnTheNightTheme() {
-        val viewer = open("six-pages.pdf")
+        val viewer = open("report.docx")
         val chrome = NightChrome(viewer)
         assertThat(chrome.dialogs).isSameInstanceAs(viewer)
 
@@ -312,7 +311,7 @@ class NightChromeTest {
     @Config(qualifiers = "night")
     fun onAPhoneSetToDarkGoToPageIsDark() {
         val dark = asDarkPhone()
-        assertThat(open("six-pages.pdf").openGoToPage().seen()).isEqualTo(dark)
+        assertThat(open("report.docx").openGoToPage().seen()).isEqualTo(dark)
     }
 
     @Test
@@ -322,7 +321,7 @@ class NightChromeTest {
             title = context.color(R.color.gander_on_surface),
             field = textColour(ContextThemeWrapper(context, R.style.Theme_Gander)),
         )
-        assertThat(open("six-pages.pdf").openGoToPage().seen()).isEqualTo(light)
+        assertThat(open("report.docx").openGoToPage().seen()).isEqualTo(light)
     }
 
     /**
@@ -333,7 +332,7 @@ class NightChromeTest {
     fun everyDialogOverAPageInNightModeIsDarkNotOnlyTheFirst() {
         Settings.setNight(context, true)
         val dark = asDarkPhone()
-        val viewer = open("six-pages.pdf")
+        val viewer = open("report.docx")
 
         repeat(3) {
             val box = viewer.openGoToPage()
@@ -350,7 +349,7 @@ class NightChromeTest {
     fun aBoxShownInOneCallIsDarkToo() {
         Settings.setNight(context, true)
         val dark = asDarkPhone()
-        val chrome = NightChrome(open("six-pages.pdf"))
+        val chrome = NightChrome(open("report.docx"))
         chrome.show(true)
 
         val box = DialogBuilder(chrome.dialogs).setTitle("Title").setMessage("Message").show()
@@ -362,11 +361,11 @@ class NightChromeTest {
     @Test
     fun aDialogAtNightLeavesTheNextViewerDarkToo() {
         Settings.setNight(context, true)
-        val before = open("six-pages.pdf").parts()
-        val first = open("six-pages.pdf")
+        val before = open("report.docx").parts()
+        val first = open("report.docx")
         first.openGoToPage().close()
 
-        assertThat(open("six-pages.pdf").parts()).isEqualTo(before)
+        assertThat(open("report.docx").parts()).isEqualTo(before)
         // Still open, as it was on the phone, holding the resources it shares with the one above
         assertThat(first.isDestroyed).isFalse()
     }

@@ -21,8 +21,8 @@ def test_script_the_page_did_not_ship_does_not_run(viewer, page):
     event-handler attribute, a string handed to a timer, and a javascript: link.
     Each would set the flag if it ran.
     """
-    viewer("text.html", "plain.txt")
-    page.wait_for_function("() => typeof vwFormatSize === 'function'", timeout=15000)
+    viewer("unsupported.html", "unknown.xyz")
+    page.wait_for_function("() => typeof vwFetchDoc === 'function'", timeout=15000)
     page.evaluate("""() => {
         const ran = "window.__vwRan = (window.__vwRan || []).concat";
 
@@ -52,19 +52,11 @@ def test_script_the_page_did_not_ship_does_not_run(viewer, page):
 
 
 @pytest.mark.refusals_expected
-def test_a_markdown_image_on_another_host_is_never_fetched(viewer, page, made):
+def test_an_image_on_another_host_is_never_fetched(viewer, page):
     """
-    DOMPurify's default profile keeps a remote image, which is a request a document
-    could use to say it had been opened. The policy stops it before it is made.
+    A document that names a remote image is a request that could say it had been
+    opened. The policy stops it before it is made, on every page.
     """
-    markdown = made(
-        "remote.md",
-        "# Remote\n\n![pixel](https://example.com/pixel.png)\n\n"
-        '<img src="http://example.com/raw.png">\n',
-    )
-    # A route is only reached by a request that got past the page, so anything it
-    # records was really sent. It answers locally, so no test ever touches the network.
-    # (The request event is no use here: like DevTools, it lists refused requests too.)
     asked = []
 
     def answer(route):
@@ -72,8 +64,15 @@ def test_a_markdown_image_on_another_host_is_never_fetched(viewer, page, made):
         route.fulfill(status=204, body=b"")
 
     page.route("**://example.com/**", answer)
-    viewer("md.html", markdown)
-    page.wait_for_function("() => document.querySelector('#content').children.length > 0")
+    viewer("docx.html", "report.docx")
+    page.wait_for_function("() => typeof vwFetchDoc === 'function'", timeout=15000)
+    page.evaluate("""() => {
+        for (const src of ["https://example.com/pixel.png", "http://example.com/raw.png"]) {
+            const img = document.createElement("img");
+            img.src = src;
+            document.body.appendChild(img);
+        }
+    }""")
     page.wait_for_function("() => window.__vwRefused.length >= 2", timeout=5000)
 
     assert asked == []
@@ -175,14 +174,14 @@ def test_a_word_files_script_link_is_left_as_text(viewer, page, made):
 
 
 def test_only_web_mail_phone_and_in_page_links_keep_their_address(viewer, page):
-    viewer("text.html", "plain.txt")
+    viewer("unsupported.html", "unknown.xyz")
     page.wait_for_function("() => typeof vwDisarmLinks === 'function'", timeout=15000)
     kept = page.evaluate("""() => {
         const hrefs = [
             "#heading", "https://example.com/", "HTTP://EXAMPLE.COM/", "mailto:a@example.com",
             "tel:+15550100", "javascript:x()", " JavaScript:x()", "java\\nscript:x()",
             "vbscript:x", "data:text/html,x", "file:///etc/hosts", "intent://x#Intent;end",
-            "text.html?ext=html", "/doc/file.pdf", "",
+            "docx.html?ext=docx", "/doc/file.docx", "",
         ];
         const root = document.createElement("div");
         for (const h of hrefs) {

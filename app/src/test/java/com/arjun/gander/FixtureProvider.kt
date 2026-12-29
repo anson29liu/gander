@@ -26,15 +26,14 @@ internal class FixtureProvider : FakeProvider() {
         const val AUTHORITY = "test.fixtures"
 
         /** Every read of this one throws, as a provider in a bad state does. */
-        const val BROKEN = "broken.pdf"
+        const val BROKEN = "broken.docx"
 
         /**
-         * six-pages.pdf and exif-6.jpg, handed over only once [gate] opens, as a cloud provider
+         * report.docx, handed over only once [gate] opens, as a cloud provider
          * hands over a file once it has fetched it.
          */
-        const val SLOW = "slow.pdf"
-        const val SLOW_PHOTO = "slow.jpg"
-        private val SLOW_STAND_INS = mapOf(SLOW to "six-pages.pdf", SLOW_PHOTO to "exif-6.jpg")
+        const val SLOW = "slow.docx"
+        private val SLOW_STAND_INS = mapOf(SLOW to "report.docx")
 
         @Volatile
         var gate = java.util.concurrent.CountDownLatch(0)

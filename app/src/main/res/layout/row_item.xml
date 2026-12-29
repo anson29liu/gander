@@ -13,7 +13,7 @@
     android:background="?attr/selectableItemBackground">
 
     <!-- The row itself carries the description (set in RowAdapter), so the badge,
-         thumbnail, title and subtitle are one TalkBack stop rather than four -->
+         title and subtitle are one TalkBack stop rather than three -->
     <FrameLayout
         android:layout_width="48dp"
         android:layout_height="48dp"
@@ -29,14 +29,6 @@
             android:textSize="12sp"
             android:textStyle="bold" />
 
-        <com.google.android.material.imageview.ShapeableImageView
-            android:id="@+id/thumb"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:scaleType="centerCrop"
-            android:visibility="gone"
-            app:shapeAppearanceOverlay="@style/ShapeAppearance.Gander.Thumb"
-            xmlns:app="http://schemas.android.com/apk/res-auto" />
     </FrameLayout>
 
     <LinearLayout
@@ -65,13 +57,4 @@
             android:textColor="?attr/colorOnSurfaceVariant" />
     </LinearLayout>
 
-    <!-- Shown while a folder's photos are being picked, on the rows that can be: ticked or
-         empty. The row says which to a screen reader, so this is for the eye. -->
-    <ImageView
-        android:id="@+id/pick"
-        android:layout_width="24dp"
-        android:layout_height="24dp"
-        android:layout_marginStart="12dp"
-        android:importantForAccessibility="no"
-        android:visibility="gone" />
 </LinearLayout>
