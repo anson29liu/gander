@@ -118,8 +118,8 @@ def test_a_chart_is_readable_at_night(viewer, page):
     assert ground != ink
 
 
-def charts_with(chart1):
-    """charts.xlsx with its first chart part rewritten by [chart1]."""
+def charts_with(chart1, part="xl/charts/chart1.xml", extra=None):
+    """charts.xlsx with one part rewritten by [chart1], and any [extra] parts added."""
     import io
     import zipfile
     from pathlib import Path
@@ -129,8 +129,10 @@ def charts_with(chart1):
     with zipfile.ZipFile(source) as z, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as w:
         for name in z.namelist():
             blob = z.read(name)
-            if name == "xl/charts/chart1.xml":
+            if name == part:
                 blob = chart1(blob.decode()).encode()
+            w.writestr(name, blob)
+        for name, blob in (extra or {}).items():
             w.writestr(name, blob)
     return out.getvalue()
 
@@ -191,3 +193,163 @@ def test_a_chart_with_too_many_series_is_a_box(viewer, page, made):
     shown = opened_made(viewer, page, made, charts_with(flood), "直條圖")
     assert shown["svg"] is False
     assert "資料量過大" in shown["box"]
+
+
+def pie_with_points(count):
+    """The pie chart (chart4) carrying [count] cached points, legend and labels."""
+    import re
+
+    def rewrite(xml):
+        cats = "".join(f'<pt idx="{i}"><v>項目{i}</v></pt>' for i in range(count))
+        vals = "".join(f'<pt idx="{i}"><v>1</v></pt>' for i in range(count))
+        xml = xml.replace(
+            "<cat><numRef><f>'Data'!$A$2:$A$5</f></numRef></cat>",
+            f"<cat><strRef><f>'Data'!$A$2:$A${count + 1}</f>"
+            f'<strCache><ptCount val="{count}"/>{cats}</strCache></strRef></cat>')
+        xml = xml.replace(
+            "<val><numRef><f>'Data'!$B$2:$B$5</f></numRef></val>",
+            f"<val><numRef><f>'Data'!$B$2:$B${count + 1}</f>"
+            f'<numCache><ptCount val="{count}"/>{vals}</numCache></numRef></val>')
+        assert "<strCache>" in xml and "<numCache>" in xml
+        return xml
+
+    return charts_with(rewrite, part="xl/charts/chart4.xml")
+
+
+def test_a_pie_with_many_points_stays_within_the_svg_element_bound(viewer, page, made):
+    # 3,000 slices, each with a leader line and label, and a legend entry
+    # (swatch and text) apiece: about 15,000 elements, under the 20,000 bound
+    viewer("xlsx.html", made("charts-pie-many.xlsx", pie_with_points(3000)))
+    wait_for_sheet(page)
+    wait_until_done(page)
+    tab(page, "圓餅圖")
+    page.wait_for_function(
+        "() => document.querySelector('#grid .vw-art svg.vw-chart, #grid .vw-art-missing')")
+    shown = page.evaluate("""() => {
+      const svg = document.querySelector('#grid .vw-art svg.vw-chart');
+      return {
+        elements: svg ? svg.querySelectorAll('*').length + 1 : 0,
+        slices: svg ? svg.querySelectorAll('.vw-chart-slice').length : 0,
+        legend: svg ? svg.querySelectorAll('.vw-chart-legend').length : 0,
+        box: !!document.querySelector('#grid .vw-art-missing'),
+      };
+    }""")
+    assert shown["box"] is False
+    assert shown["slices"] == 3000
+    assert shown["legend"] > 0
+    assert 0 < shown["elements"] <= 20000
+
+
+def test_a_pie_whose_legend_and_labels_pass_the_bound_is_a_box(viewer, page, made):
+    # 6,000 slices alone would fit, but slices + leader lines + labels +
+    # legend entries come to about 30,000: the legend is counted, so the
+    # chart is the oversized box and no oversized SVG is drawn at all
+    shown = opened_made(viewer, page, made, pie_with_points(6000), "圓餅圖")
+    assert shown["svg"] is False
+    assert "資料量過大" in shown["box"] and "為安全起見不繪製" in shown["box"]
+    assert shown["tabs"] > 1
+    # A normal chart in the same workbook still draws
+    tab(page, "折線圖")
+    page.wait_for_function(
+        "() => document.querySelector('#grid .vw-art svg.vw-chart')")
+    assert page.evaluate(CHART)["lines"] == 2
+
+
+def test_the_drawing_counter_itself_stops_at_the_element_bound(viewer, page):
+    # Past the estimate: a model handed straight to the drawing, with more
+    # slices than the bound, is abandoned rather than drawn past it
+    opened(viewer, page, "圓餅圖")
+    shown = page.evaluate("""() => {
+      const values = Array.from({length: 25000}, () => 1);
+      const model = {
+        titleText: "", catTitleText: "", valTitleText: "", legend: "r",
+        plots: [{
+          kind: "pie", hole: 50, firstSlice: 0, varyColors: true,
+          labels: {val: false, cat: true, ser: false, percent: true},
+          series: [{
+            nameText: "s", values, catValues: values.map((_, i) => "項目" + i),
+            xValues: [], points: {}, fill: null, line: null,
+            marker: null, markerFill: null,
+          }],
+        }],
+      };
+      const el = vwChartElement(model, 600, 400);
+      return {drawn: el !== null, oversized: !!model.oversized};
+    }""")
+    assert shown == {"drawn": False, "oversized": True}
+
+
+def test_an_oversized_chart_part_is_a_box_and_the_rest_still_draws(viewer, page, made):
+    # A chart part past 4 MiB uncompressed is not parsed at all
+    blob = charts_with(lambda xml: xml.replace(
+        "</chart>", "<!--" + "x" * (5 * 1024 * 1024) + "--></chart>"))
+    shown = opened_made(viewer, page, made, blob, "直條圖")
+    assert shown["svg"] is False
+    assert "資料量過大" in shown["box"]
+    tab(page, "折線圖")
+    page.wait_for_function(
+        "() => document.querySelector('#grid .vw-art svg.vw-chart')")
+    assert page.evaluate(CHART)["lines"] == 2
+
+
+def test_a_deeply_nested_chart_part_is_a_box(viewer, page, made):
+    blob = charts_with(lambda xml: xml.replace(
+        "</chart>", "<x>" * 200 + "</x>" * 200 + "</chart>"))
+    shown = opened_made(viewer, page, made, blob, "直條圖")
+    assert shown["svg"] is False
+    assert "資料量過大" in shown["box"]
+    tab(page, "折線圖")
+    page.wait_for_function(
+        "() => document.querySelector('#grid .vw-art svg.vw-chart')")
+    assert page.evaluate(CHART)["lines"] == 2
+
+
+def test_a_chart_part_with_too_many_elements_is_a_box(viewer, page, made):
+    blob = charts_with(lambda xml: xml.replace(
+        "</chart>", "<x/>" * 300000 + "</chart>"))
+    shown = opened_made(viewer, page, made, blob, "直條圖")
+    assert shown["svg"] is False
+    assert "資料量過大" in shown["box"]
+
+
+def test_too_many_charts_in_one_workbook_are_boxes_past_the_bound(viewer, page, made):
+    import re
+
+    def flood(xml):
+        anchor = re.search(r"<twoCellAnchor>.*?</twoCellAnchor>", xml, flags=re.S)
+        if not anchor:
+            anchor = re.search(r"<oneCellAnchor>.*?</oneCellAnchor>", xml, flags=re.S)
+        assert anchor, xml[:500]
+        return xml.replace(anchor.group(0), anchor.group(0) * 105, 1)
+
+    blob = charts_with(flood, part="xl/drawings/drawing1.xml")
+    viewer("xlsx.html", made("charts-many.xlsx", blob))
+    wait_for_sheet(page)
+    wait_until_done(page)
+    tab(page, "直條圖")
+    page.wait_for_function(
+        "() => document.querySelector('#grid .vw-art svg.vw-chart, #grid .vw-art-missing')")
+    shown = page.evaluate("""() => ({
+      svgs: document.querySelectorAll('#grid .vw-art svg.vw-chart').length,
+      boxes: [...document.querySelectorAll('#grid .vw-art-missing')]
+        .filter(b => b.textContent.includes('資料量過大')).length,
+    })""")
+    # The first hundred charts draw; the ones past the workbook bound do not
+    assert shown["svgs"] == 100
+    assert shown["boxes"] == 5
+
+
+def test_a_zip_bomb_workbook_is_refused_in_words_not_inflated(viewer, page, made):
+    from helpers import status_text
+
+    # 20 MiB of zeros in one part: kilobytes in the package, a thousandfold
+    # expansion declared in its central directory
+    blob = charts_with(lambda xml: xml, extra={"xl/media/bomb.bin": b"\0" * (20 * 1024 * 1024)})
+    viewer("xlsx.html", made("charts-bomb.xlsx", blob))
+    page.wait_for_function(
+        "() => { const s = document.getElementById('vw-status');"
+        "return !!s && s.classList.contains('vw-error'); }",
+        timeout=20000,
+    )
+    assert "解壓後異常地大" in status_text(page)
+    assert "為安全起見不開啟" in status_text(page)

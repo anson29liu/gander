@@ -29,6 +29,96 @@ function refuseSheetsElsewhere(bytes) {
 }
 
 /*
+ * A workbook package's declared sizes, read from its ZIP central directory
+ * before SheetJS decompresses anything: how many entries, how large they say
+ * they come to uncompressed, and how far that is from their compressed size.
+ * A crafted package (a ZIP bomb) declares gigabytes from kilobytes; past
+ * these bounds it is refused in words instead of being inflated into the
+ * page. The bounds are far past a real workbook: a quarter of a gigabyte
+ * uncompressed, twenty thousand parts, and a hundredfold expansion only
+ * judged once the result is past 16 MiB, since small XML parts compress
+ * that far honestly. A package whose directory cannot be read is left to
+ * SheetJS to refuse in its own way; only a directory that plainly declares
+ * too much is stopped here.
+ */
+var VW_ZIP_MAX_ENTRIES = 20000;
+var VW_ZIP_MAX_UNCOMPRESSED = 256 * 1024 * 1024;
+var VW_ZIP_RATIO_FLOOR = 16 * 1024 * 1024;
+var VW_ZIP_MAX_RATIO = 100;
+
+function refuseZipBomb(bytes) {
+  // Only a ZIP package has a directory to judge; .xls and text do not
+  if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4B ||
+      bytes[2] !== 0x03 || bytes[3] !== 0x04) return;
+  function u16(at) { return bytes[at] | bytes[at + 1] << 8; }
+  function u32(at) {
+    return (bytes[at] | bytes[at + 1] << 8 | bytes[at + 2] << 16) +
+      bytes[at + 3] * 0x1000000;
+  }
+  function u64(at) { return u32(at) + u32(at + 4) * 0x100000000; }
+  // The end-of-central-directory record, after a comment of up to 64 KiB
+  var eocd = -1, earliest = Math.max(0, bytes.length - 22 - 65536);
+  for (var i = bytes.length - 22; i >= earliest; i--) {
+    if (u32(i) === 0x06054B50 && i + 22 + u16(i + 20) === bytes.length) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) return;
+  var entries = u16(eocd + 10), directoryAt = u32(eocd + 16);
+  if (entries === 0xFFFF || directoryAt === 0xFFFFFFFF) {
+    // ZIP64: the locator sits just before the record above, the real
+    // counts and offset in the record it points at
+    var locator = eocd - 20;
+    if (locator < 0 || u32(locator) !== 0x07064B50) return;
+    var record = u64(locator + 8);
+    if (record + 56 > bytes.length || u32(record) !== 0x06064B50) return;
+    entries = u64(record + 32);
+    directoryAt = u64(record + 48);
+  }
+  var entriesTotal = 0, compressed = 0, uncompressed = 0, at = directoryAt;
+  // Every central-directory entry there is, not only as many as the record
+  // claims: a count that understates them must not hide the rest
+  while (at + 46 <= bytes.length && u32(at) === 0x02014B50) {
+    var entryCompressed = u32(at + 20), entryUncompressed = u32(at + 24);
+    var nameLength = u16(at + 28), extraLength = u16(at + 30), commentLength = u16(at + 32);
+    if (entryCompressed === 0xFFFFFFFF || entryUncompressed === 0xFFFFFFFF) {
+      // The real sizes are in the ZIP64 extra field, uncompressed first
+      var extraAt = at + 46 + nameLength, extraEnd = extraAt + extraLength, found = false;
+      while (extraAt + 4 <= extraEnd && extraAt + 4 <= bytes.length) {
+        var fieldId = u16(extraAt), fieldLength = u16(extraAt + 2);
+        if (fieldId === 0x0001) {
+          var p = extraAt + 4;
+          if (p + 16 > extraEnd || p + 16 > bytes.length) return;
+          if (entryUncompressed === 0xFFFFFFFF) {
+            entryUncompressed = u64(p);
+            p += 8;
+          }
+          if (entryCompressed === 0xFFFFFFFF) entryCompressed = u64(p);
+          found = true;
+          break;
+        }
+        extraAt += 4 + fieldLength;
+      }
+      if (!found) return;
+    }
+    entriesTotal++;
+    compressed += entryCompressed;
+    uncompressed += entryUncompressed;
+    if (entriesTotal > VW_ZIP_MAX_ENTRIES ||
+        uncompressed > VW_ZIP_MAX_UNCOMPRESSED ||
+        (uncompressed > VW_ZIP_RATIO_FLOOR &&
+          uncompressed > Math.max(compressed, 1) * VW_ZIP_MAX_RATIO)) {
+      var error = new Error("這個 Excel 檔案解壓後異常地大（可能是壓縮炸彈），" +
+        "為安全起見不開啟。請確認檔案來源，或請對方重新提供正常大小的檔案。");
+      error.vwPlain = true;
+      throw error;
+    }
+    at += 46 + nameLength + extraLength + commentLength;
+  }
+}
+
+/*
  * SheetJS reads text as Latin-1 unless it starts with a UTF-8 byte order mark, so a file that is
  * valid UTF-8 goes in decoded (issue #37) and anything else goes in as bytes, but for a CSV: see
  * csvText. dense keeps each row's cells in an array, faster past 10,000 rows; bookFiles keeps the
@@ -37,6 +127,7 @@ function refuseSheetsElsewhere(bytes) {
  * and measures the cells there are.
  */
 function readWorkbook(bytes) {
+  refuseZipBomb(bytes);
   refuseSheetsElsewhere(bytes);
   var text = csvText(bytes);
   if (text !== null) text = withSeparator(text);
@@ -1178,9 +1269,10 @@ Sheet.prototype.artBlock = function () {
       // Resolved first, so the bounds on what may be drawn are judged on
       // the values that would be drawn, references included
       var chart = vwChartResolve(item.chart,
-        function (ref) { return self.chartRef(ref); });
-      el = vwChartDrawable(chart) ? vwChartElement(chart, width, down.height) :
-        vwArtMissing(item);
+        function (ref, most) { return self.chartRef(ref, most); });
+      el = vwChartDrawable(chart) ? vwChartElement(chart, width, down.height) : null;
+      // Null where the drawing itself passed the SVG element bound
+      if (!el) el = vwArtMissing(item);
     } else {
       el = vwArtMissing(item);
     }
@@ -1207,7 +1299,7 @@ Sheet.prototype.artDown = function (item, yOf) {
  * rows or columns either way round. Null where the sheet or range cannot be
  * read, which leaves the series empty rather than guessed.
  */
-Sheet.prototype.chartRef = function (ref) {
+Sheet.prototype.chartRef = function (ref, most) {
   var m = /^(?:'((?:[^']|'')+)'|([^'!]+))!(.+)$/.exec(String(ref || "").trim());
   if (!m) return null;
   var sheetName = (m[1] !== undefined ? m[1].replace(/''/g, "'") : m[2]).trim();
@@ -1220,6 +1312,8 @@ Sheet.prototype.chartRef = function (ref) {
     return null;
   }
   var data = ws["!data"] || [], out = [];
+  var limit = most === undefined ? 10000 : Math.min(10000, Math.max(0, most));
+  if (limit <= 0) return [];
   for (var r = range.s.r; r <= range.e.r; r++) {
     for (var c = range.s.c; c <= range.e.c; c++) {
       var cell = data[r] && data[r][c];
@@ -1230,7 +1324,7 @@ Sheet.prototype.chartRef = function (ref) {
       } else {
         out.push(cell.w !== undefined ? String(cell.w) : String(cell.v));
       }
-      if (out.length > 10000) return out;
+      if (out.length >= limit) return out;
     }
   }
   return out;

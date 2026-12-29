@@ -1,17 +1,19 @@
 "use strict";
 
 /*
- * prose.html: OpenDocument text, Rich Text and Word 97-2003, the word processor formats
- * Gander reads with readers of its own, and PowerPoint 97-2003 read as an outline. Each
- * reader is a file beside this one and prose-draw.js is the half they share; this is only
- * the choosing between them.
+ * prose.html: Word 97-2003 and PowerPoint 97-2003, the Office formats Gander
+ * Office reads with readers of its own. Each reader is a file beside this one
+ * and prose-draw.js is the half they share; this is only the choosing between
+ * them.
  *
- * The file's first bytes choose, and its name does not. These three are the formats
- * whose names lie: a ".doc" is Rich Text about as often as not, because for twenty years
- * that was the easy way for a program that was not Word to produce something Word would
- * open, and Word never minded. Every one of the three starts with bytes that nothing
- * else starts with, so asking the file is both simpler and right more often than
- * asking its name.
+ * This fork is Office-only, and the content is held to it: a file that arrives
+ * as .doc (or .ppt) must begin with the OLE Compound File signature
+ * (D0 CF 11 E0 A1 B1 1A E1) that Word and PowerPoint 97-2003 write. Rich Text or Flat ODT
+ * wearing a .doc name, which upstream read by sniffing, is refused here with
+ * the reason in words, as is an OpenDocument zip. The RTF and ODT readers
+ * remain in the page for the formats' own names, which this fork gives no
+ * entrance to; only the compound-file formats may come through a .doc or .ppt
+ * name.
  */
 
 /* Which reader some bytes are for: "odt", "rtf", "doc", or null. */
@@ -31,7 +33,8 @@ function vwProseSniff(bytes) {
   if (starts(at, "{\\rtf")) return "rtf";
   if (starts(0, "PK")) return "odt";
   if (starts(at, "<?xml") || starts(at, "<office:document")) return "odt";
-  if (bytes[0] === 0xD0 && bytes[1] === 0xCF && bytes[2] === 0x11 && bytes[3] === 0xE0) return "doc";
+  if (bytes[0] === 0xD0 && bytes[1] === 0xCF && bytes[2] === 0x11 && bytes[3] === 0xE0 &&
+      bytes[4] === 0xA1 && bytes[5] === 0xB1 && bytes[6] === 0x1A && bytes[7] === 0xE1) return "doc";
   return null;
 }
 
@@ -66,6 +69,17 @@ window.vwPageCommand = function (msg) {
 vwFetchDoc("buffer")
   .then(function (buffer) {
     var kind = vwProseSniff(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 80)));
+    if ((vwExt === "doc" || vwExt === "ppt") && kind !== "doc") {
+      // Office-only, by content as well as by name: only an OLE Compound
+      // File may wear a .doc or .ppt name here
+      throw new Error(vwExt === "doc" ?
+        "這個 .doc 檔案的內容不是 Word 97-2003 格式（OLE Compound File）。" +
+        "Gander Office 只支援 Word 97-2003 的 .doc，不開啟改名為 .doc 的 RTF、" +
+        "Flat ODT 或其他格式檔案。請以 Word 97-2003 .doc 或 .docx 重新儲存後再開啟。" :
+        "這個 .ppt 檔案的內容不是 PowerPoint 97-2003 格式（OLE Compound File）。" +
+        "Gander Office 只支援 PowerPoint 97-2003 的 .ppt，不開啟改名為 .ppt 的" +
+        "其他格式檔案。請以 PowerPoint 97-2003 .ppt 或 .pptx 重新儲存後再開啟。");
+    }
     if (!kind) {
       throw new Error("It does not begin the way an OpenDocument, Rich Text, Word " +
         "97-2003 or PowerPoint 97-2003 file does. If it was saved by an older Word, Word 2 " +

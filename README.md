@@ -31,12 +31,16 @@
   首頁格式磚改為 DOC / XLS / PPT 三磚；檔案挑選器與「Open with」/分享入口只接受
   六種 Office MIME；資料夾列表只列 Office 檔案與資料夾。
 - **親戚格式不再開啟**：`.docm`、`.xlsm`、`.pptm`、`.dotx`、`.xltx`、`.potx`、
-  `.csv`、`.odt`、`.ods`、`.rtf` 等沒有入口。例外僅在內容層：名為 `.doc` 的檔案
-  若內容其實是 RTF 或 Flat ODT，仍沿用上游的 fallback 讀法（這類誤名檔案很常見），
-  但 `.rtf`/`.odt` 本身不開放。路由以副檔名為準：副檔名不是六種之一就顯示
-  不支援卡（即使 MIME 標成 Office 也不開）；只有無副檔名或通用 `.bin`
-  副檔名時才改看 MIME。CSV 入口已移除，連帶上游的文字 code page 猜測
-  （TextEncoding）一併刪除；試算表內部文字解碼改固定 windows-1252 fallback。
+  `.csv`、`.odt`、`.ods`、`.rtf` 等沒有入口，內容層也不例外：名為 `.doc` 的檔案
+  內容必須是 OLE Compound File（Word 97-2003），RTF、Flat ODT 或 OpenDocument
+  改名為 `.doc` 一律拒絕並以繁中說明只支援 Word 97-2003 的 `.doc`（`.ppt` 同理，
+  只接受 PowerPoint 97-2003 的 compound file）。路由以副檔名為準：副檔名不是
+  六種之一就顯示不支援卡（即使 MIME 標成 Office 也不開）；只有無副檔名或通用
+  `.bin` 副檔名時才改看 MIME。兩個舊名例外仍在，因為內容本身就是 Office
+  格式：Word 單檔 XML package（Flat OPC，`.docx` 零件裝在一個 XML 裡）名為
+  `.doc` 時送 Word 頁開啟，zip 內容（`.pptx`）名為 `.ppt` 時送投影片頁開啟。
+  CSV 入口已移除，連帶上游的文字 code page 猜測（TextEncoding）一併刪除；
+  試算表內部文字解碼改固定 windows-1252 fallback。
 - **Excel 圖表繪製**（上游只有佔位框）：xlsx 內的圖表以自寫 SVG 畫在原錨點
   位置，支援長條/直條（群組、堆疊、百分比堆疊）、折線、圓餅、環圈與散佈圖，
   以及直條加折線的組合；數值讀圖表快取（numCache/strCache），無快取時讀
@@ -68,11 +72,17 @@
   `https://api.github.com/repos/anson29liu/gander/releases/latest`。
 - 先顯示新版本與更新說明，使用者確認才下載。
 - 下載 APK 到 App cache 後，計算 SHA-256 並與 Release 附的 `.sha256` 校驗值比對；
-  不符即刪除下載檔並明確報錯，不安裝。SHA-256 相符後、交系統安裝前，再以
-  `PackageManager.getPackageArchiveInfo` 讀回下載檔，確認 packageName 等於
-  本 App 的 applicationId 且 versionCode 大於目前版本，不符一樣刪檔報錯。
-  都通過才以 `ACTION_VIEW` + FileProvider 交系統安裝程式；若 Android 未允許
-  本 App 安裝更新，會說明並引導到系統設定。
+  不符即刪除下載檔並明確報錯，不安裝。`.sha256` 只是**完整性檢查**，不是
+  發布者認證：能發布 Release 的人也能替換 APK 後重算一份相符的校驗值。
+  真正的發布者認證靠簽章：SHA-256 相符後、交系統安裝前，再以
+  `PackageManager.getPackageArchiveInfo`（帶 `GET_SIGNING_CERTIFICATES`）讀回
+  下載檔，確認 packageName 等於本 App 的 applicationId、versionName 與
+  Release tag 的版本一致、versionCode 大於目前版本，並比對下載 APK 與已安裝
+  App 的簽署憑證 SHA-256 指紋，必須完全相同（讀不到簽章也拒絕），不符一樣
+  刪檔報錯；其後系統安裝程式自身的簽章規則再把關一次。都通過才以
+  `ACTION_VIEW` + FileProvider 交系統安裝程式；若 Android 未允許本 App 安裝
+  更新，會說明並引導到系統設定。debug 版與正式版若用不同金鑰簽署，彼此不能
+  透過此流程覆蓋更新（指紋不符會被拒絕），需先解除安裝再裝另一版。
 - 下載位址只接受 HTTPS 且網域在 GitHub 白名單（`api.github.com`、`github.com`、
   `objects.githubusercontent.com`），資產 URL 與每一跳 redirect 都檢查；
   scheme/host 大小寫不敏感。安裝檔資產必須命名為 `GanderOffice-*.apk`
@@ -84,14 +94,17 @@
 
 ### Release 資產命名慣例（發布者須遵守）
 
-每個 Release 附兩個資產，tag 形如 `office-v2.16-office.1`
-（也接受 `v2.16-office.1`）：
+每個 Release 的 tag 必須恰為 `office-v<versionName>`
+（例如 `office-v2.16-office.1` 對 versionName `2.16-office.1`），並附恰兩個
+資產：
 
 - `GanderOffice-<versionName>.apk`（例如 `GanderOffice-2.16-office.1.apk`）
-- `GanderOffice-<versionName>.apk.sha256`，內容為 `sha256sum` 格式，
-  第一欄是 APK 的 SHA-256 hex。
+- `GanderOffice-<versionName>.apk.sha256`（即 APK 同名加 `.sha256`），內容為
+  `sha256sum` 格式，第一欄是 APK 的 SHA-256 hex。
 
-沒有 `.sha256` 資產的 Release，App 會拒絕更新並說明原因。
+配對嚴格執行、沒有 fallback：多一個 APK、多一個或名稱不同的 `.sha256`、
+任一重複、任一缺失，或 tag 與資產版本不一致，App 都拒絕整個 Release 的
+更新並說明原因，不會挑一個「最像的」資產來裝。
 
 ## 簽名金鑰（不上傳、務必備份）
 
@@ -111,15 +124,19 @@
   次要座標軸、3D 效果與圖表動畫不畫；雷達、區域、泡泡、曲面、股價、子母圓餅
   等類型顯示繁中佔位說明。圖表數值以檔案內的快取為準（Excel 上次計算的結果），
   無快取時讀參照儲存格的目前值；公式不會為了圖表重新計算。舊版 `.xls` 的
-  嵌入圖表不繪製。圖表資料量有安全上限（快取索引與點數、系列數與繪製
-  元素數），超過上限的圖表顯示繁中佔位說明，不繪製也不會讓頁面卡死。
+  嵌入圖表不繪製。圖表資料量有安全上限：單一 chart XML 解壓後 4 MiB、整個
+  活頁簿 chart XML 總量 16 MiB 與圖表 100 張、XML 節點 25 萬與巢狀深度 64、
+  快取索引與點數、系列數，以及繪製 SVG 元素 20,000（估算含圖例、標籤、
+  切片、軸與格線，繪製時另有計數器硬上限）；超過上限的圖表顯示繁中佔位
+  說明，不繪製也不會讓頁面卡死，其他圖表照常繪製。xlsx 套件本身在解壓前
+  先看 ZIP 中央目錄宣告的解壓總量（256 MiB）、項目數與壓縮比，異常
+  （壓縮炸彈式）直接以繁中錯誤拒絕開啟，不先解壓。
 - 舊版 PPT（`.ppt`）為文字 + 圖片大綱，非投影片排版（上游行為）。
 - 手動更新需要 GitHub Release 遵守上方資產命名慣例；沒有 Release 時
   檢查更新會明確報錯，不會假裝已是最新。
-- 名為 `.doc` 的 RTF 檔案依 RTF 規範以其宣告的 code page 解讀：檔案裡若直接
-  塞 UTF-8 位元組（例如未跳脫的 `café`），會顯示為 `cafÃ©`，頁內搜尋
-  `café` 也找不到——這是 RTF 格式本身的編碼規則，正確跳脫（`\'e9`、
-  `\u233`）的檔案顯示與搜尋都正常。
+- 名為 `.doc` 的 RTF 或 Flat ODT 檔案不再開啟（見上方親戚格式一節）：
+  只接受 Word 97-2003 的 OLE Compound File，誤名檔案會看到繁中錯誤說明，
+  請以 `.doc`（Word 97-2003）或 `.docx` 重新儲存。
 
 ## 建置
 

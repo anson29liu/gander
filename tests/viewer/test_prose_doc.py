@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from helpers import near
+from helpers import near, status_text
 from server import FIXTURES
 
 
@@ -1003,3 +1003,52 @@ def test_a_section_that_runs_on_starts_no_sheet_of_its_own(viewer, page, made):
         [612, 90, ["Three"]],
         [792, 90, ["Four"]],
     ]
+
+
+# ---------------------------------------------------------------------------
+# Office-only, by content: a .doc must be a compound file
+# ---------------------------------------------------------------------------
+
+def refused_as_doc(viewer, page, made, name, blob):
+    viewer("prose.html", made(name, blob))
+    page.wait_for_function(
+        "() => { const s = document.getElementById('vw-status');"
+        "return !!s && s.classList.contains('vw-error'); }",
+        timeout=15000,
+    )
+    return status_text(page)
+
+
+def test_rich_text_wearing_a_doc_name_is_refused(viewer, page, made):
+    # This fork is Office-only: RTF under a .doc name is not read by sniffing,
+    # as upstream read it, but refused with the reason
+    rtf = (rb"{\rtf1\ansi\ansicpg1252\deff0"
+           rb"{\fonttbl{\f0\froman Times New Roman;}}\f0 Hello\par}")
+    shown = refused_as_doc(viewer, page, made, "memo.doc", rtf)
+    assert "只支援 Word 97-2003 的 .doc" in shown
+    assert "RTF" in shown and "Flat ODT" in shown
+
+
+def test_a_flat_opendocument_wearing_a_doc_name_is_refused(viewer, page, made):
+    flat = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<office:document xmlns:office='
+        '"urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'office:mimetype="application/vnd.oasis.opendocument.text">'
+        "<office:body><office:text><text:p>Hello</text:p>"
+        "</office:text></office:body></office:document>"
+    ).encode()
+    shown = refused_as_doc(viewer, page, made, "letter.doc", flat)
+    assert "只支援 Word 97-2003 的 .doc" in shown
+
+
+def test_an_opendocument_zip_wearing_a_doc_name_is_refused(viewer, page, made):
+    import io
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("mimetype", "application/vnd.oasis.opendocument.text")
+        z.writestr("content.xml", "<office:document-content/>")
+    shown = refused_as_doc(viewer, page, made, "letter.doc", out.getvalue())
+    assert "只支援 Word 97-2003 的 .doc" in shown

@@ -15,9 +15,10 @@ private val BLANKS = setOf(0x20, 0x09, 0x0A, 0x0D)
  * hand those out named .doc. The prose page would take it for a flat OpenDocument and fail, so
  * it goes to the Word page, which zips it back up. A .ppt that is a zip is a .pptx under the
  * old name, which the prose page would take for an OpenDocument and fail on, so it goes to
- * the slides. Everything else is a Word or PowerPoint 97-2003 file for the prose page, which
- * itself tells the two apart from the streams inside, and also reads a .doc whose bytes are
- * really Rich Text or a flat OpenDocument, as such files commonly are.
+ * the slides. Everything else goes to the prose page, which tells Word and PowerPoint
+ * 97-2003 apart from the streams inside a compound file, and refuses anything under a
+ * .doc or .ppt name that is not one: Rich Text or a flat OpenDocument wearing a .doc
+ * name is turned away there, in words, since this fork is Office-only.
  */
 internal fun wordFileOpensAs(stream: InputStream, ext: String): FileKind {
     val head = stream.head(HEAD_BYTES)

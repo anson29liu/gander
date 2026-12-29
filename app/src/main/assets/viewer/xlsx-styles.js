@@ -83,6 +83,41 @@ function vwXmlFirst(xml, name) {
 var vwXmlTagRes = {};
 
 /*
+ * Each element [name] in [xml], handed to [each] as its attributes and contents one at a
+ * time, stopping as soon as [each] answers false or [most] have been handed over. Unlike
+ * vwXmlAll this builds no array of them, so a caller with a bound to keep (a chart's cache
+ * points, its series) can count as it goes and stop at the bound instead of first holding
+ * however many the file wrote. Answers how many were handed over. An element's end is found
+ * as vwXmlElements finds it.
+ */
+function vwXmlEach(xml, name, most, each) {
+  var res = vwXmlTagRes[name] || (vwXmlTagRes[name] = [
+    new RegExp("<(?:[\\w.-]+:)?" + name + "(?=[\\s/>])([^>]*?)(/?)>", "g"),
+    new RegExp("</(?:[\\w.-]+:)?" + name + "\\s*>", "g")
+  ]);
+  var open = res[0], close = res[1], handed = 0, m, unended = false;
+  open.lastIndex = 0;
+  while ((m = open.exec(xml))) {
+    var body = "";
+    if (!m[2]) {
+      if (unended) continue;
+      close.lastIndex = open.lastIndex;
+      var end = close.exec(xml);
+      if (!end) {
+        unended = true;
+        continue;
+      }
+      body = xml.slice(open.lastIndex, end.index);
+      open.lastIndex = close.lastIndex;
+    }
+    handed++;
+    if (each([m[1], body], handed - 1) === false) break;
+    if (most && handed >= most) break;
+  }
+  return handed;
+}
+
+/*
  * The first [most] elements [name] in [xml], or all for 0. Each one's end is the first after its start,
  * and a start with no end after it is passed over, as is every start after it but those that end
  * themselves: looking for an end in the rest of the part for each start took minutes on a crafted
@@ -917,7 +952,7 @@ function vwXmlUnescape(text) {
  * bytes for metafile.js to draw (#100). A picture in any other format no WebView draws, such as
  * TIFF, is kept by its place alone, as a chart Gander cannot draw is.
  */
-function vwXlsxArt(sheetPath, part, theme) {
+function vwXlsxArt(sheetPath, part, theme, chartBudget) {
   var art = [];
   var rels = vwRelations(sheetPath, part);
   Object.keys(rels).forEach(function (id) {
@@ -947,12 +982,32 @@ function vwXlsxArt(sheetPath, part, theme) {
         } else if (chart) {
           item.kind = "chart";
           var chartPart = drawn[chart[1]];
-          var chartXml = chartPart ? vwXmlText(part(chartPart.path)) : "";
-          // Its own title comes before its plot area, and the titles of its axes inside that
-          var title = vwXmlFirst(chartXml.split(/<(?:[\w.-]+:)?plotArea[\s>]/)[0], "title");
-          item.title = title ? vwDrawnText(title[1]) : "";
-          item.chart = typeof vwParseChart === "function" ?
-            vwParseChart(chartXml, theme) : null;
+          var chartBytes = chartPart ? part(chartPart.path) : null;
+          var chartSize = chartBytes ? chartBytes.length : 0;
+          // The workbook's chart budget, shared across its sheets: how many
+          // charts, and how much chart XML in all. A chart past it, or past
+          // the per-part bounds vwParseChart keeps, is the oversized box
+          // where it would have been; the rest of the workbook still draws.
+          // Size is judged on the part's bytes before it is decoded.
+          var withinBudget = true;
+          if (chartBudget) {
+            chartBudget.charts++;
+            chartBudget.bytes += chartSize;
+            withinBudget = chartBudget.charts <= VW_CHART_MAX_CHARTS &&
+              chartBudget.bytes <= VW_CHART_MAX_XML_TOTAL_BYTES;
+          }
+          if (!withinBudget || chartSize > VW_CHART_MAX_XML_BYTES) {
+            item.title = "";
+            item.chart = { plots: [], unsupported: null, oversized: true };
+          } else {
+            var chartXml = chartBytes ? vwXmlText(chartBytes) : "";
+            // Its own title comes before its plot area, and the titles of its axes inside that
+            var title = vwXmlFirst(chartXml.split(/<(?:[\w.-]+:)?plotArea[\s>]/)[0], "title");
+            item.title = title ? vwDrawnText(title[1]) : "";
+            item.chart = typeof vwParseChart === "function" ?
+              vwParseChart(chartXml, theme, chartSize) : null;
+            if (item.chart && item.chart.oversized) item.title = "";
+          }
         } else if (vwXmlFirst(body, "sp")) {
           var text = vwXmlFirst(body, "txBody");
           item.title = text ? vwDrawnText(text[1]) : "";
@@ -1320,9 +1375,10 @@ function vwXlsxStyles(wb, looks) {
   });
 
   var sheetParts = paths.map(function (path) { return path ? part(path) : null; });
+  var chartBudget = { charts: 0, bytes: 0 };
   var arts = paths.map(function (path) {
     try {
-      return path ? vwXlsxArt(path, part, theme) : [];
+      return path ? vwXlsxArt(path, part, theme, chartBudget) : [];
     } catch (e) {
       return [];
     }

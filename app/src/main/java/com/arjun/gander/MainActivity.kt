@@ -360,7 +360,9 @@ class MainActivity : AppCompatActivity() {
      * The manual update check: the only network use in Gander Office, and only ever
      * from this button. One attempt, no retry; every failure is shown in words.
      * A newer release is offered first, and only a yes downloads it; the download
-     * must match its published SHA-256 before the system installer sees it.
+     * must match its published SHA-256 (an integrity check only) and be
+     * signed with the installed copy's certificate before the system
+     * installer sees it.
      */
     private fun checkForUpdate(current: String, status: TextView, row: View) {
         if (current.isEmpty()) {
@@ -433,7 +435,7 @@ class MainActivity : AppCompatActivity() {
         Thread {
             val outcome = runCatching {
                 val apk = UpdateCheck.downloadVerified(release, dir, current)
-                verifyDownloadedApk(apk)
+                verifyDownloadedApk(apk, release)
                 apk
             }
             main.post {
@@ -453,11 +455,18 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * After the SHA-256 passes and before the system installer sees the file:
-     * the archive must be this app at a newer versionCode, read back with
-     * getPackageArchiveInfo rather than trusted from the release data. A
-     * refusal deletes the download and is shown as the update's failure.
+     * the archive must be this app, at the version the release promised and a
+     * newer versionCode, and signed with the same certificate as the
+     * installed copy. The `.sha256` asset alone proves only that the download
+     * is the file the release page describes, not who published it; the
+     * signing-certificate fingerprint comparison is the publisher check, with
+     * the system installer's own signature rules behind it. Everything is
+     * read back with PackageManager (getPackageArchiveInfo with
+     * GET_SIGNING_CERTIFICATES for the download) rather than trusted from the
+     * release data. A refusal deletes the download and is shown as the
+     * update's failure.
      */
-    private fun verifyDownloadedApk(apk: File) {
+    private fun verifyDownloadedApk(apk: File, release: UpdateCheck.Release) {
         fun versionCodeOf(info: PackageInfo): Long =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 info.longVersionCode
@@ -465,17 +474,41 @@ class MainActivity : AppCompatActivity() {
                 @Suppress("DEPRECATION")
                 info.versionCode.toLong()
             }
+        fun fingerprintsOf(info: PackageInfo): Set<String> {
+            val certificates: List<ByteArray?> =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    info.signingInfo?.apkContentsSigners?.map { it.toByteArray() }
+                        .orEmpty()
+                } else {
+                    @Suppress("DEPRECATION")
+                    info.signatures?.map { it.toByteArray() }.orEmpty()
+                }
+            return UpdateCheck.signingFingerprints(certificates)
+        }
         try {
-            val archive = packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
-                ?: throw UpdateCheck.UpdateException(
-                    "下載的安裝檔無法辨識，已刪除並停止安裝。"
-                )
-            val own = packageManager.getPackageInfo(packageName, 0)
+            val signingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+            val archive = packageManager.getPackageArchiveInfo(
+                apk.absolutePath, signingFlags
+            ) ?: throw UpdateCheck.UpdateException(
+                "下載的安裝檔無法辨識，已刪除並停止安裝。"
+            )
+            val own = packageManager.getPackageInfo(packageName, signingFlags)
             UpdateCheck.checkArchiveIdentity(
                 archivePackage = archive.packageName,
                 archiveVersionCode = versionCodeOf(archive),
+                archiveVersionName = archive.versionName,
+                expectedVersion = release.version,
                 ownPackage = packageName,
                 ownVersionCode = versionCodeOf(own),
+            )
+            UpdateCheck.checkSigningFingerprints(
+                ownFingerprints = fingerprintsOf(own),
+                archiveFingerprints = fingerprintsOf(archive),
             )
         } catch (e: Exception) {
             apk.delete()
@@ -484,7 +517,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Hands a SHA-256-verified APK to the system installer. Without the install
+     * Hands a verified APK (SHA-256 integrity, identity and signing
+     * certificate all checked) to the system installer. Without the install
      * permission Android would refuse silently from the reader's side, so that
      * case is explained and the way to the setting offered instead.
      */

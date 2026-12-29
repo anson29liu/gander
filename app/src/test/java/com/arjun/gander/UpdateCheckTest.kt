@@ -100,21 +100,18 @@ class UpdateCheckTest {
     }
 
     @Test
-    fun aReleaseWithSeveralApksIsRefusedUnlessOneIsThisForks() {
-        val ambiguous = releaseJson(
-            assets = """
+    fun aReleaseWithSeveralApksIsRefusedEvenIfOneIsThisForks() {
+        // No picking the least wrong asset: a second APK of any name, or a
+        // duplicate of the right one, refuses the whole release.
+        for (assets in listOf(
+            """
                 [
                   {"name": "a.apk", "browser_download_url": "https://github.com/x/a.apk"},
                   {"name": "b.apk", "browser_download_url": "https://github.com/x/b.apk"},
                   {"name": "a.apk.sha256", "browser_download_url": "https://github.com/x/a.apk.sha256"}
                 ]
+            """,
             """
-        )
-        assertThrows(UpdateCheck.UpdateException::class.java) {
-            UpdateCheck.parseRelease(ambiguous)
-        }
-        val named = releaseJson(
-            assets = """
                 [
                   {"name": "other.apk", "browser_download_url": "https://github.com/x/other.apk"},
                   {"name": "GanderOffice-2.16-office.2.apk",
@@ -122,10 +119,114 @@ class UpdateCheckTest {
                   {"name": "GanderOffice-2.16-office.2.apk.sha256",
                    "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.2.apk.sha256"}
                 ]
+            """,
+            """
+                [
+                  {"name": "GanderOffice-2.16-office.2.apk",
+                   "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.2.apk"},
+                  {"name": "GanderOffice-2.16-office.2.apk",
+                   "browser_download_url": "https://github.com/y/GanderOffice-2.16-office.2.apk"},
+                  {"name": "GanderOffice-2.16-office.2.apk.sha256",
+                   "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.2.apk.sha256"}
+                ]
+            """,
+        )) {
+            assertThrows(UpdateCheck.UpdateException::class.java) {
+                UpdateCheck.parseRelease(releaseJson(assets = assets))
+            }
+        }
+    }
+
+    @Test
+    fun theChecksumMustBeExactlyTheApksOwnNamePlusSha256() {
+        // The one pairing that may install, checked by aReleaseParsesToItsApkAndChecksum.
+        // Every other shape refuses the whole release: a differently named
+        // checksum is not a fallback, a duplicate is ambiguous, and a missing
+        // one is not waved through.
+        for (assets in listOf(
+            // Wrong name: some other .sha256 beside the right APK
+            """
+                [
+                  {"name": "GanderOffice-2.16-office.2.apk",
+                   "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.2.apk"},
+                  {"name": "checksums.sha256",
+                   "browser_download_url": "https://github.com/x/checksums.sha256"}
+                ]
+            """,
+            // Wrong version in the checksum name
+            """
+                [
+                  {"name": "GanderOffice-2.16-office.2.apk",
+                   "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.2.apk"},
+                  {"name": "GanderOffice-2.16-office.1.apk.sha256",
+                   "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.1.apk.sha256"}
+                ]
+            """,
+            // The right checksum, plus a second one of any name
+            """
+                [
+                  {"name": "GanderOffice-2.16-office.2.apk",
+                   "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.2.apk"},
+                  {"name": "GanderOffice-2.16-office.2.apk.sha256",
+                   "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.2.apk.sha256"},
+                  {"name": "extra.sha256",
+                   "browser_download_url": "https://github.com/x/extra.sha256"}
+                ]
+            """,
+            // A duplicate of the right checksum
+            """
+                [
+                  {"name": "GanderOffice-2.16-office.2.apk",
+                   "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.2.apk"},
+                  {"name": "GanderOffice-2.16-office.2.apk.sha256",
+                   "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.2.apk.sha256"},
+                  {"name": "GanderOffice-2.16-office.2.apk.sha256",
+                   "browser_download_url": "https://github.com/y/GanderOffice-2.16-office.2.apk.sha256"}
+                ]
+            """,
+            // Missing altogether
+            """
+                [
+                  {"name": "GanderOffice-2.16-office.2.apk",
+                   "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.2.apk"}
+                ]
+            """,
+        )) {
+            assertThrows(UpdateCheck.UpdateException::class.java) {
+                UpdateCheck.parseRelease(releaseJson(assets = assets))
+            }
+        }
+    }
+
+    @Test
+    fun theTagAndAssetNamesMustAgreeOnTheVersion() {
+        // Tag office-v<version>, APK GanderOffice-<version>.apk, checksum its
+        // own name plus .sha256: any disagreement refuses the release, so a
+        // mislabelled release cannot install a different version than it says.
+        for (tag in listOf(
+            "v2.16-office.2",
+            "2.16-office.2",
+            "office-2.16-office.2",
+            "office-v2.16-office.3",
+        )) {
+            assertThrows(UpdateCheck.UpdateException::class.java) {
+                UpdateCheck.parseRelease(releaseJson(tag = tag))
+            }
+        }
+        // An APK naming another version than the tag, checksum matching it
+        val mismatched = releaseJson(
+            assets = """
+                [
+                  {"name": "GanderOffice-2.16-office.3.apk",
+                   "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.3.apk"},
+                  {"name": "GanderOffice-2.16-office.3.apk.sha256",
+                   "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.3.apk.sha256"}
+                ]
             """
         )
-        assertThat(UpdateCheck.parseRelease(named).apkName)
-            .isEqualTo("GanderOffice-2.16-office.2.apk")
+        assertThrows(UpdateCheck.UpdateException::class.java) {
+            UpdateCheck.parseRelease(mismatched)
+        }
     }
 
     @Test
@@ -303,18 +404,56 @@ class UpdateCheckTest {
     @Test
     fun theArchiveMustBeThisAppAndNewer() {
         val own = "io.github.anson29liu.ganderoffice"
-        // Same package, newer versionCode: the one shape that may install.
-        UpdateCheck.checkArchiveIdentity(own, 55, own, 54)
-        for ((pkg, code) in listOf(
-            "com.example.other" to 99L,
-            null to 99L,
-            own to 54L,
-            own to 53L,
+        // Same package, the promised versionName, newer versionCode: the one
+        // shape that may install.
+        UpdateCheck.checkArchiveIdentity(own, 55, "2.16-office.2", "2.16-office.2", own, 54)
+        for ((pkg, code, name) in listOf(
+            Triple("com.example.other", 99L, "2.16-office.2"),
+            Triple(null, 99L, "2.16-office.2"),
+            Triple(own, 54L, "2.16-office.2"),
+            Triple(own, 53L, "2.16-office.2"),
+            // A versionName other than the tag promised, or none at all
+            Triple(own, 99L, "2.16-office.3"),
+            Triple(own, 99L, null),
         )) {
             assertThrows(UpdateCheck.UpdateException::class.java) {
-                UpdateCheck.checkArchiveIdentity(pkg, code, own, 54)
+                UpdateCheck.checkArchiveIdentity(pkg, code, name, "2.16-office.2", own, 54)
             }
         }
+    }
+
+    @Test
+    fun theArchiveMustCarryTheInstalledCopysSigningCertificate() {
+        val own = UpdateCheck.signingFingerprints(listOf("certificate-a".toByteArray()))
+        val same = UpdateCheck.signingFingerprints(listOf("certificate-a".toByteArray()))
+        val other = UpdateCheck.signingFingerprints(listOf("certificate-b".toByteArray()))
+        // Fingerprints are the certificates' SHA-256, and the same signer passes
+        assertThat(own).containsExactly(UpdateCheck.sha256Hex("certificate-a".toByteArray()))
+        UpdateCheck.checkSigningFingerprints(own, same)
+        // A different signer is a different publisher, however good its .sha256
+        assertThrows(UpdateCheck.UpdateException::class.java) {
+            UpdateCheck.checkSigningFingerprints(own, other)
+        }
+        // An extra signer beside the right one is a different set, too
+        val extra = UpdateCheck.signingFingerprints(
+            listOf("certificate-a".toByteArray(), "certificate-b".toByteArray())
+        )
+        assertThrows(UpdateCheck.UpdateException::class.java) {
+            UpdateCheck.checkSigningFingerprints(own, extra)
+        }
+        // No readable signer on either side refuses rather than waves through
+        for ((mine, theirs) in listOf(
+            own to emptySet(),
+            emptySet<String>() to same,
+            emptySet<String>() to emptySet(),
+        )) {
+            assertThrows(UpdateCheck.UpdateException::class.java) {
+                UpdateCheck.checkSigningFingerprints(mine, theirs)
+            }
+        }
+        // Missing or empty certificates fingerprint to nothing readable
+        assertThat(UpdateCheck.signingFingerprints(null)).isEmpty()
+        assertThat(UpdateCheck.signingFingerprints(listOf(null, ByteArray(0)))).isEmpty()
     }
 
     @Test

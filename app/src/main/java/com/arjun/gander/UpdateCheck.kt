@@ -20,8 +20,14 @@ import org.json.JSONObject
  *
  * A release is only installed after its APK's SHA-256 matches the `.sha256` asset
  * published beside it, and after the downloaded archive is checked to be this app
- * at a newer versionCode (see [checkArchiveIdentity]). A mismatch deletes the
- * download and is an error, never a silent fallback to installing anyway.
+ * at a newer versionCode, at the version the tag and asset name promised, and
+ * signed with the same certificate as the installed copy (see
+ * [checkArchiveIdentity] and [checkSigningFingerprints]). The `.sha256` file is
+ * an integrity check only: whoever can publish a release can publish a matching
+ * hash beside a replaced APK, so it says nothing about who published it. The
+ * publisher check is the signing-certificate fingerprint comparison, backed by
+ * the system installer's own signature rules. A mismatch deletes the download
+ * and is an error, never a silent fallback to installing anyway.
  * Every address fetched, asset URLs and each redirect hop alike, must be HTTPS
  * on a GitHub host (see [checkUpdateUrl]); nothing else is ever contacted.
  */
@@ -117,10 +123,15 @@ object UpdateCheck {
         compareVersions(remoteVersion, currentVersion) > 0
 
     /**
-     * Reads the Releases API answer. Exactly one asset named for this fork
-     * (GanderOffice-*.apk) and its `.sha256` companion must be there; a lone APK
-     * under any other name is refused just the same, so a stray asset cannot be
-     * picked by accident. Both download addresses must pass [checkUpdateUrl].
+     * Reads the Releases API answer. The tag must be exactly
+     * `office-v<version>` and the assets must carry exactly one APK, named
+     * exactly `GanderOffice-<version>.apk`, and exactly one checksum, named
+     * exactly that APK's name plus `.sha256`. There is no fallback to any
+     * other name: a second APK, a second or differently named `.sha256`, a
+     * duplicate of either, or either one missing refuses the whole release,
+     * so an ambiguous or mislabelled release can never be installed by
+     * picking the least wrong asset. Both download addresses must pass
+     * [checkUpdateUrl].
      */
     fun parseRelease(json: String): Release {
         val root = try {
@@ -131,6 +142,12 @@ object UpdateCheck {
         val tag = root.optString("tag_name").trim()
         if (tag.isEmpty()) throw UpdateException("更新資料缺少版本標籤。")
         val version = versionOfTag(tag)
+        if (tag != "office-v$version") {
+            throw UpdateException(
+                "更新版本標籤（$tag）與版本（$version）不一致，已停止更新。" +
+                    "標籤必須是 office-v$version。"
+            )
+        }
         val assets = root.optJSONArray("assets")
             ?: throw UpdateException("這個版本沒有附上安裝檔。")
         data class Asset(val name: String, val url: String)
@@ -140,17 +157,40 @@ object UpdateCheck {
             val url = o.optString("browser_download_url").trim()
             if (name.isEmpty() || url.isEmpty()) null else Asset(name, url)
         }
-        val apks = all.filter { APK_NAME.matches(it.name) && ".." !in it.name }
+        val apkName = "GanderOffice-$version.apk"
+        val apks = all.filter { it.name.lowercase().endsWith(".apk") }
         val apk = when {
-            apks.size == 1 -> apks.single()
+            apks.size == 1 && apks.single().name == apkName -> apks.single()
             apks.isEmpty() ->
-                throw UpdateException("這個版本沒有附上 GanderOffice-*.apk 安裝檔，已停止更新。")
+                throw UpdateException("這個版本沒有附上 $apkName 安裝檔，已停止更新。")
+            apks.size > 1 ->
+                throw UpdateException(
+                    "這個版本附了多個 APK 安裝檔，無法確定要用哪一個，已停止更新。"
+                )
             else ->
-                throw UpdateException("這個版本附了多個安裝檔，無法確定要用哪一個。")
+                throw UpdateException(
+                    "這個版本的安裝檔名稱（${apks.single().name}）不是 $apkName，" +
+                        "已停止更新。"
+                )
         }
-        val sha = all.firstOrNull { it.name == apk.name + ".sha256" }
-            ?: all.filter { it.name.lowercase().endsWith(".sha256") }.singleOrNull()
-            ?: throw UpdateException("這個版本沒有附上 SHA-256 校驗檔，已停止更新。")
+        val shaName = "$apkName.sha256"
+        val shas = all.filter { it.name.lowercase().endsWith(".sha256") }
+        val sha = when {
+            shas.size == 1 && shas.single().name == shaName -> shas.single()
+            shas.isEmpty() ->
+                throw UpdateException(
+                    "這個版本沒有附上 $shaName 校驗檔，已停止更新。"
+                )
+            shas.size > 1 ->
+                throw UpdateException(
+                    "這個版本附了多個 SHA-256 校驗檔，無法確定要用哪一個，已停止更新。"
+                )
+            else ->
+                throw UpdateException(
+                    "這個版本的 SHA-256 校驗檔名稱（${shas.single().name}）不是 " +
+                        "$shaName，已停止更新。"
+                )
+        }
         listOf(apk, sha).forEach { checkUpdateUrl(it.url) }
         return Release(
             tag = tag,
@@ -221,14 +261,19 @@ object UpdateCheck {
 
     /**
      * The downloaded archive must be this app, newer than the copy running:
-     * the same package name, and a versionCode above the current one. The
-     * caller reads both sides with PackageManager (getPackageArchiveInfo for
-     * the download) after the SHA-256 passes and before the system installer
-     * sees the file; a refusal here deletes the download.
+     * the same package name, a versionCode above the current one, and a
+     * versionName exactly the one the release tag and asset name promised
+     * ([expectedVersion], which [parseRelease] has already tied to the tag
+     * `office-v<version>`). The caller reads both sides with PackageManager
+     * (getPackageArchiveInfo for the download) after the SHA-256 passes and
+     * before the system installer sees the file; a refusal here deletes the
+     * download.
      */
     internal fun checkArchiveIdentity(
         archivePackage: String?,
         archiveVersionCode: Long,
+        archiveVersionName: String?,
+        expectedVersion: String,
         ownPackage: String,
         ownVersionCode: Long,
     ) {
@@ -237,10 +282,57 @@ object UpdateCheck {
                 "下載的安裝檔不是 Gander Office（$archivePackage），已刪除並停止安裝。"
             )
         }
+        if (archiveVersionName != expectedVersion) {
+            throw UpdateException(
+                "下載的安裝檔版本名稱（$archiveVersionName）與 Release 標籤版本" +
+                    "（$expectedVersion）不一致，已刪除並停止安裝。"
+            )
+        }
         if (archiveVersionCode <= ownVersionCode) {
             throw UpdateException(
                 "下載的安裝檔版本（$archiveVersionCode）不比目前版本（$ownVersionCode）新，" +
                     "已刪除並停止安裝。"
+            )
+        }
+    }
+
+    /**
+     * The SHA-256 fingerprints of signing certificates, as hex, from their
+     * encoded bytes. Empty or missing certificates contribute nothing, so a
+     * package with no readable signer fingerprints to the empty set, which
+     * [checkSigningFingerprints] refuses.
+     */
+    internal fun signingFingerprints(certificates: List<ByteArray?>?): Set<String> =
+        certificates.orEmpty()
+            .filterNotNull()
+            .filter { it.isNotEmpty() }
+            .map { sha256Hex(it) }
+            .toSet()
+
+    /**
+     * The downloaded APK must be signed by exactly the certificate(s) that
+     * signed the installed copy. This, not the `.sha256` asset (an integrity
+     * check anyone publishing a release can recompute), is what ties an
+     * update to the same publisher, with the system installer's signature
+     * rules behind it. No readable signer on either side, or any difference
+     * between the two sets, refuses the install; the caller deletes the
+     * download. A debug build and a release build signed with different keys
+     * therefore cannot update over each other through this flow.
+     */
+    internal fun checkSigningFingerprints(
+        ownFingerprints: Set<String>,
+        archiveFingerprints: Set<String>,
+    ) {
+        if (ownFingerprints.isEmpty() || archiveFingerprints.isEmpty()) {
+            throw UpdateException(
+                "讀不到安裝檔或目前 App 的簽章憑證，無法確認發布者，" +
+                    "已刪除下載檔並停止安裝。"
+            )
+        }
+        if (ownFingerprints != archiveFingerprints) {
+            throw UpdateException(
+                "下載的安裝檔簽章憑證與目前安裝的 Gander Office 不符，" +
+                    "無法確認是同一發布者，已刪除下載檔並停止安裝。"
             )
         }
     }

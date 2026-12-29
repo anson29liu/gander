@@ -101,20 +101,20 @@ def test_words_a_slide_spaces_with_non_breaking_spaces_are_found_as_words(viewer
     assert re.fullmatch(r"1 [1-9]\d* 1", p.wait_for(r"1 \d+ 1"))
 
 
-def test_a_letter_and_its_accent_are_found_in_rich_text_named_as_word(viewer, page, port, made):
+def test_a_letter_and_its_accent_are_found_in_rich_text(viewer, page, port, made):
     """
-    The accents search the text viewer used to carry, on the path this fork keeps:
-    Rich Text wearing a .doc name, which prose.js sniffs and reads as RTF. The
-    accents are written the way RTF writes them (\\'e9 in the code page, \\u233 and
-    a combining \\u769 in Unicode); raw UTF-8 bytes in an RTF file are code-page
-    bytes to every RTF reader, so "café" typed that way is drawn as "cafÃ©" and a
-    search for café rightly finds none of it.
+    The accents search the text viewer used to carry, in the Rich Text reader.
+    The accents are written the way RTF writes them (\\'e9 in the code page,
+    \\u233 and a combining \\u769 in Unicode); raw UTF-8 bytes in an RTF file
+    are code-page bytes to every RTF reader, so "café" typed that way is drawn
+    as "cafÃ©" and a search for café rightly finds none of it. The same bytes
+    under a .doc name are refused instead: see test_prose_doc.py.
     """
     rtf = (
         r"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\froman Times New Roman;}}"
         r"\f0 caf\'e9 (1), CAFE\u769? (2), caf\u233? (3)\par}"
     )
-    p = opened(viewer, page, port, "prose.html", made("accents.doc", rtf), "#container")
+    p = opened(viewer, page, port, "prose.html", made("accents.rtf", rtf), "#container")
     lit = "(name) => [...CSS.highlights.get(name)].map(r => r.toString())"
     for typed in ("caf\u00e9", "cafe\u0301"):
         p.query(typed)
