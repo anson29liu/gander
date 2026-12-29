@@ -1605,6 +1605,172 @@ def sheet_layout() -> None:
     save_workbook(wb, "layout.xlsx")
 
 
+def charts() -> None:
+    """charts.xlsx: one chart of each kind Gander Office draws, and one it does not.
+
+    openpyxl writes no value caches, so the references are read from the cells;
+    the first chart then has Excel's caches injected into its part, as Excel
+    itself writes them, so both ways of reading a series are covered. Series
+    colours are set on the first chart, and left to the palette on the rest.
+    """
+    from openpyxl import Workbook
+    from openpyxl.chart import (BarChart, DoughnutChart, LineChart, PieChart,
+                                RadarChart, Reference, ScatterChart, Series)
+    from openpyxl.chart.label import DataLabelList
+    from openpyxl.chart.marker import DataPoint
+    from openpyxl.chart.shapes import GraphicalProperties
+
+    wb = Workbook()
+    data = wb.active
+    data.title = "Data"
+    for row in [("月份", "北區", "南區"),
+                ("一月", 120, 80), ("二月", 150, 95),
+                ("三月", 90, 130), ("四月", 180, 110)]:
+        data.append(row)
+    for row in [("x", "y"), (1, 3), (2, 5), (3, 4), (4, 8), (5, 7)]:
+        data.append(row)
+
+    def sheet(name):
+        ws = wb.create_sheet(name)
+        ws.sheet_properties.pageSetUpPr.fitToPage = False
+        return ws
+
+    # Column, grouped, named colours, value labels; caches injected below
+    ws = sheet("直條圖")
+    chart = BarChart()
+    chart.title = "各區月營收"
+    chart.y_axis.title = "萬元"
+    chart.x_axis.title = "月份"
+    chart.add_data(Reference(data, min_col=2, min_row=1, max_col=3, max_row=5),
+                   titles_from_data=True)
+    chart.set_categories(Reference(data, min_col=1, min_row=2, max_row=5))
+    chart.series[0].graphicalProperties = GraphicalProperties(
+        solidFill="C00000")
+    chart.series[1].graphicalProperties = GraphicalProperties(
+        solidFill="2E75B6")
+    chart.dLbls = DataLabelList()
+    chart.dLbls.showVal = True
+    chart.width, chart.height = 18, 10
+    ws.add_chart(chart, "B2")
+
+    # Bar, stacked
+    ws = sheet("橫條堆疊")
+    chart = BarChart()
+    chart.type = "bar"
+    chart.grouping = "stacked"
+    chart.overlap = 100
+    chart.title = "各區月營收（堆疊）"
+    chart.add_data(Reference(data, min_col=2, min_row=1, max_col=3, max_row=5),
+                   titles_from_data=True)
+    chart.set_categories(Reference(data, min_col=1, min_row=2, max_row=5))
+    chart.width, chart.height = 18, 10
+    ws.add_chart(chart, "B2")
+
+    # Line, with markers
+    ws = sheet("折線圖")
+    chart = LineChart()
+    chart.title = "營收趨勢"
+    chart.add_data(Reference(data, min_col=2, min_row=1, max_col=3, max_row=5),
+                   titles_from_data=True)
+    chart.set_categories(Reference(data, min_col=1, min_row=2, max_row=5))
+    for ser in chart.series:
+        ser.marker.symbol = "circle"
+        ser.smooth = False
+    chart.width, chart.height = 18, 10
+    ws.add_chart(chart, "B2")
+
+    # Pie, category and percent labels, one slice coloured by hand
+    ws = sheet("圓餅圖")
+    chart = PieChart()
+    chart.title = "北區占比"
+    chart.add_data(Reference(data, min_col=2, min_row=1, max_row=5),
+                   titles_from_data=True)
+    chart.set_categories(Reference(data, min_col=1, min_row=2, max_row=5))
+    chart.dataLabels = DataLabelList()
+    chart.dataLabels.showCatName = True
+    chart.dataLabels.showPercent = True
+    point = DataPoint(idx=0)
+    point.graphicalProperties = GraphicalProperties(solidFill="548235")
+    chart.series[0].data_points = [point]
+    chart.width, chart.height = 16, 10
+    ws.add_chart(chart, "B2")
+
+    # Doughnut
+    ws = sheet("環圈圖")
+    chart = DoughnutChart()
+    chart.title = "南區占比"
+    chart.add_data(Reference(data, min_col=3, min_row=1, max_row=5),
+                   titles_from_data=True)
+    chart.set_categories(Reference(data, min_col=1, min_row=2, max_row=5))
+    chart.dataLabels = DataLabelList()
+    chart.dataLabels.showPercent = True
+    chart.width, chart.height = 16, 10
+    ws.add_chart(chart, "B2")
+
+    # Scatter
+    ws = sheet("散佈圖")
+    chart = ScatterChart()
+    chart.title = "散佈"
+    x = Reference(data, min_col=1, min_row=7, max_row=11)
+    y = Reference(data, min_col=2, min_row=7, max_row=11)
+    chart.series.append(Series(y, x, title="量測"))
+    chart.width, chart.height = 16, 10
+    ws.add_chart(chart, "B2")
+
+    # Radar: not drawn, a box that says so
+    ws = sheet("雷達圖")
+    chart = RadarChart()
+    chart.title = "能力雷達"
+    chart.add_data(Reference(data, min_col=2, min_row=1, max_row=5),
+                   titles_from_data=True)
+    chart.set_categories(Reference(data, min_col=1, min_row=2, max_row=5))
+    chart.width, chart.height = 16, 10
+    ws.add_chart(chart, "B2")
+
+    save_workbook(wb, "charts.xlsx")
+
+    # Excel's caches in the first chart, as Excel writes them beside the
+    # references: the values a reader is to draw without calculating.
+    import io
+    import zipfile
+
+    def num_cache(values):
+        pts = "".join(f'<pt idx="{i}"><v>{v}</v></pt>'
+                      for i, v in enumerate(values))
+        return (f'<numCache><formatCode>General</formatCode>'
+                f'<ptCount val="{len(values)}"/>{pts}</numCache>')
+
+    def str_cache(values):
+        pts = "".join(f'<pt idx="{i}"><v>{v}</v></pt>'
+                      for i, v in enumerate(values))
+        return (f'<strCache><ptCount val="{len(values)}"/>{pts}</strCache>')
+
+    path = OUT / "charts.xlsx"
+    out = io.BytesIO()
+    with zipfile.ZipFile(path) as z, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as w:
+        for name in z.namelist():
+            blob = z.read(name)
+            if name == "xl/charts/chart1.xml":
+                xml = blob.decode()
+                xml = xml.replace(
+                    "</f></strRef></tx>",
+                    "</f>" + str_cache(["北區"]) + "</strRef></tx>", 1)
+                xml = xml.replace(
+                    "<cat><numRef><f>'Data'!$A$2:$A$5</f></numRef></cat>",
+                    "<cat><strRef><f>'Data'!$A$2:$A$5</f>" +
+                    str_cache(["一月", "二月", "三月", "四月"]) +
+                    "</strRef></cat>", 1)
+                xml = xml.replace(
+                    "</f></numRef></val>",
+                    "</f>" + num_cache([120, 150, 90, 180]) +
+                    "</numRef></val>", 1)
+                blob = xml.encode()
+            w.writestr(name, blob)
+    path.write_bytes(out.getvalue())
+    normalize_zip(path)
+    written(path)
+
+
 def xlsx() -> None:
     import csv
 
@@ -5481,7 +5647,7 @@ def main() -> int:
     for step in (pdfs, searched_text, wasm_decoded_images, docx, raised_runs, word_pages, word_columns, word_unrecorded, word_measured,
                  word_odd_even, word_measured_fit, word_measured_notes, word_measured_sections, word_measured_tails,
                  word_measured_tables, word_tabs_beside_float, word_colours, word_lines,
-                 cell_directions, xlsx, sheet_colours, sheet_layout, pptx,
+                 cell_directions, xlsx, sheet_colours, sheet_layout, charts, pptx,
                  without_app_properties, freeforms, straight_lines, wrapping, weights, inherited_bold, line_breaks, slide_numbers, unwrapped,
                  symbol_bullets, placed_by_design, unsized, unreadable, charted, slices, bars, combos, undrawn, metafiles, word_metafiles, grounds, relatives, texts, images, audio,
                  photo_formats, zips, prose, workbooks, models, drawings, epubs):

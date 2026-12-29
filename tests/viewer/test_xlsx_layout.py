@@ -656,20 +656,26 @@ def test_a_windows_metafile_picture_is_drawn_where_the_workbook_anchors_it(viewe
     assert "can't show" not in page.text_content("#grid")
 
 
-def test_a_chart_gander_cannot_draw_is_a_box_with_its_title_where_it_would_be(viewer, page):
-    """So that nobody reads a sheet without knowing a chart was on it"""
+def test_a_chart_is_drawn_where_the_workbook_anchors_it(viewer, page):
+    """At E2, with its title and its two bars read from the cells it references"""
     opened(viewer, page)
     tab(page, "Art")
-    box = page.evaluate("""() => { const b = document.querySelector('#grid .vw-art-missing');
-      return b && Object.assign(b.getBoundingClientRect().toJSON(), { text: b.textContent }); }""")
-    assert box and "Spend by city" in box["text"] and "chart" in box["text"].lower()
+    page.wait_for_function("() => document.querySelector('#grid .vw-art svg.vw-chart')")
+    chart = page.evaluate("""() => {
+      const svg = document.querySelector('#grid .vw-art svg.vw-chart');
+      return Object.assign(svg.getBoundingClientRect().toJSON(), {
+        title: svg.querySelector('.vw-chart-title').textContent,
+        bars: svg.querySelectorAll('.vw-chart-bar').length,
+        texts: [...svg.querySelectorAll('text')].map(t => t.textContent),
+      });
+    }""")
+    assert chart["title"] == "Spend by city"
+    assert chart["bars"] == 2
+    assert "Pune" in chart["texts"] and "Delhi" in chart["texts"]
     anchor = page.evaluate(CELL, "E2")
-    assert box["left"] == pytest.approx(anchor["left"], abs=1)
-    assert box["top"] == pytest.approx(anchor["top"], abs=1)
-    assert box["width"] > 100 and box["height"] > 100
-    # Its title at its top left, which a phone shows even when the rest runs off the screen
-    title = page.evaluate("() => document.querySelector('#grid .vw-art-missing b').getBoundingClientRect().toJSON()")
-    assert title["left"] - box["left"] < 16 and title["top"] - box["top"] < 16
+    assert chart["left"] == pytest.approx(anchor["left"], abs=1)
+    assert chart["top"] == pytest.approx(anchor["top"], abs=1)
+    assert chart["width"] > 100 and chart["height"] > 100
 
 
 # ---------------------------------------------------------------------------

@@ -912,12 +912,12 @@ function vwXmlUnescape(text) {
 
 /*
  * What a sheet's drawing holds, where: each picture, chart and text box, anchored to the cells it
- * lies over. A picture keeps its bytes and type for the page to draw, a chart its title, which is
- * all of it the page can show, and a text box its text. A Windows metafile, WMF or EMF, keeps its
+ * lies over. A picture keeps its bytes and type for the page to draw, a chart its parsed model
+ * (xlsx-chart.js) and title, and a text box its text. A Windows metafile, WMF or EMF, keeps its
  * bytes for metafile.js to draw (#100). A picture in any other format no WebView draws, such as
- * TIFF, is kept as a chart is, by its place alone.
+ * TIFF, is kept by its place alone, as a chart Gander cannot draw is.
  */
-function vwXlsxArt(sheetPath, part) {
+function vwXlsxArt(sheetPath, part, theme) {
   var art = [];
   var rels = vwRelations(sheetPath, part);
   Object.keys(rels).forEach(function (id) {
@@ -947,9 +947,12 @@ function vwXlsxArt(sheetPath, part) {
         } else if (chart) {
           item.kind = "chart";
           var chartPart = drawn[chart[1]];
+          var chartXml = chartPart ? vwXmlText(part(chartPart.path)) : "";
           // Its own title comes before its plot area, and the titles of its axes inside that
-          var title = chartPart ? vwXmlFirst(vwXmlText(part(chartPart.path)).split(/<(?:[\w.-]+:)?plotArea[\s>]/)[0], "title") : null;
+          var title = vwXmlFirst(chartXml.split(/<(?:[\w.-]+:)?plotArea[\s>]/)[0], "title");
           item.title = title ? vwDrawnText(title[1]) : "";
+          item.chart = typeof vwParseChart === "function" ?
+            vwParseChart(chartXml, theme) : null;
         } else if (vwXmlFirst(body, "sp")) {
           var text = vwXmlFirst(body, "txBody");
           item.title = text ? vwDrawnText(text[1]) : "";
@@ -1319,7 +1322,7 @@ function vwXlsxStyles(wb, looks) {
   var sheetParts = paths.map(function (path) { return path ? part(path) : null; });
   var arts = paths.map(function (path) {
     try {
-      return path ? vwXlsxArt(path, part) : [];
+      return path ? vwXlsxArt(path, part, theme) : [];
     } catch (e) {
       return [];
     }

@@ -261,7 +261,12 @@ def test_a_chart_with_no_title_of_its_own_is_not_named_after_an_axis(viewer, pag
         return once(x, title, "").replace("<valAx>", "<valAx>" + title)
     opened(viewer, page, excel_wrote(made, {"xl/charts/chart1.xml": untitled}))
     tab(page, "Art")
-    assert page.evaluate("() => document.querySelector('#grid .vw-art-missing b').textContent") == "Chart"
+    page.wait_for_function("() => document.querySelector('#grid .vw-art svg.vw-chart')")
+    # Drawn, and with no chart title: the axis title it was given is not one
+    assert page.evaluate(
+        "() => document.querySelector('#grid .vw-chart-title')") is None
+    assert page.evaluate(
+        "() => document.querySelectorAll('#grid .vw-chart-bar').length") == 2
 
 
 ART = """() => { const i = document.querySelector('#grid .vw-art img'), b = i.getBoundingClientRect();

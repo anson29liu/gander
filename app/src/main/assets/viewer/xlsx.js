@@ -390,6 +390,7 @@ function halfRounded(cell, text) {
  * row cost the page about five times the work on each frame of a fling.
  */
 function Sheet(wb, index, styles) {
+  this.wb = wb;
   this.index = index;
   this.name = wb.SheetNames[index];
   this.ws = wb.Sheets[this.name];
@@ -1145,10 +1146,10 @@ Sheet.prototype.yOf = function (r) {
 
 /*
  * The sheet's pictures, charts and text boxes, over its cells where the workbook anchors them, or
- * null for a sheet with none. A picture is drawn, and a text box's text; a chart, which Gander does
- * not draw, is a box where it would be, with its title, so that nobody reads a sheet without
- * knowing a chart was on it. Above the cells, and under the letters and frozen rows, which it
- * scrolls under as they do.
+ * null for a sheet with none. A picture is drawn, and a text box's text; a chart is drawn as SVG
+ * (xlsx-chart.js) where its type is one Gander draws, and otherwise is a box where it would be,
+ * with its title, so that nobody reads a sheet without knowing a chart was on it. Above the
+ * cells, and under the letters and frozen rows, which it scrolls under as they do.
  */
 Sheet.prototype.artBlock = function () {
   if (this.art !== undefined) return this.art;
@@ -1172,6 +1173,11 @@ Sheet.prototype.artBlock = function () {
       el = document.createElement("div");
       el.className = "vw-art-text";
       el.textContent = item.title;
+    } else if (item.kind === "chart" && typeof vwChartDrawable === "function" &&
+        vwChartDrawable(item.chart)) {
+      el = vwChartElement(
+        vwChartResolve(item.chart, function (ref) { return self.chartRef(ref); }),
+        width, down.height);
     } else {
       el = vwArtMissing(item);
     }
@@ -1192,14 +1198,55 @@ Sheet.prototype.artDown = function (item, yOf) {
   return { top: top, height: item.to ? yOf(item.to.r) + item.to.y - top : item.size.h };
 };
 
+/*
+ * A chart reference's values from the cells, in order, for a chart part with
+ * no cache to read: 'Sheet 1'!$B$2:$B$5, a single cell, or a range across
+ * rows or columns either way round. Null where the sheet or range cannot be
+ * read, which leaves the series empty rather than guessed.
+ */
+Sheet.prototype.chartRef = function (ref) {
+  var m = /^(?:'((?:[^']|'')+)'|([^'!]+))!(.+)$/.exec(String(ref || "").trim());
+  if (!m) return null;
+  var sheetName = (m[1] !== undefined ? m[1].replace(/''/g, "'") : m[2]).trim();
+  var ws = this.wb && this.wb.Sheets[sheetName];
+  if (!ws) return null;
+  var range;
+  try {
+    range = XLSX.utils.decode_range(m[3].replace(/\$/g, ""));
+  } catch (e) {
+    return null;
+  }
+  var data = ws["!data"] || [], out = [];
+  for (var r = range.s.r; r <= range.e.r; r++) {
+    for (var c = range.s.c; c <= range.e.c; c++) {
+      var cell = data[r] && data[r][c];
+      if (!cell || cell.t === "z" || cell.v === undefined || cell.v === null) {
+        out.push(null);
+      } else if (typeof cell.v === "number" || typeof cell.v === "string") {
+        out.push(cell.v);
+      } else {
+        out.push(cell.w !== undefined ? String(cell.w) : String(cell.v));
+      }
+      if (out.length > 10000) return out;
+    }
+  }
+  return out;
+};
+
 /* A box where a chart or a picture the page cannot show would be, with its title */
 function vwArtMissing(item) {
   var el = document.createElement("div");
   el.className = "vw-art-missing";
   var name = document.createElement("b");
-  name.textContent = item.kind === "chart" ? (item.title || "Chart") : "Picture";
+  name.textContent = item.kind === "chart" ? (item.title || "圖表") : "Picture";
   var why = document.createElement("span");
-  why.textContent = item.kind === "chart" ? "A chart Gander can't draw yet" : "A picture in a format Gander can't show";
+  if (item.kind === "chart") {
+    var type = item.chart && item.chart.unsupported;
+    why.textContent = type ? "此圖表類型（" + type + "）尚不支援繪製" :
+      "此圖表尚不支援繪製";
+  } else {
+    why.textContent = "A picture in a format Gander can't show";
+  }
   el.appendChild(name);
   el.appendChild(why);
   return el;

@@ -164,6 +164,20 @@
     font: 400 12px/1.3 Roboto, sans-serif;
   }
   .vw-art-missing b { font-size: 14px; color: #1E1B15; }
+  /* A chart drawn as SVG where the workbook anchors it: see xlsx-chart.js. The ground, ink and
+     gridlines are the stylesheet's; a series colour is a presentation attribute on its shapes. */
+  .vw-chart { background: #ffffff; border: 1px solid #D8D2C4; }
+  .vw-chart-bg { fill: #ffffff; }
+  .vw-chart text { fill: #33302A; font: 400 11px Roboto, sans-serif; }
+  .vw-chart .vw-chart-title { font-size: 14px; font-weight: 700; fill: #1E1B15; }
+  .vw-chart .vw-chart-axis { fill: #5C574C; font-size: 10px; }
+  .vw-chart .vw-chart-axis-title { fill: #5C574C; font-size: 11px; }
+  .vw-chart .vw-chart-label { font-size: 10px; }
+  .vw-chart-grid { stroke: #E3DED2; stroke-width: 1; }
+  .vw-chart-zero { stroke: #A39B8B; stroke-width: 1; }
+  .vw-chart-line { stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .vw-chart-slice { stroke: #ffffff; stroke-width: 1.5; }
+  .vw-chart-leader { stroke: #A39B8B; stroke-width: 1; }
 
   /* A block of known height, which says what sizes inside the zoom read as: see seen() in xlsx.js */
   .vw-probe { position: absolute; top: 0; left: 0; width: 1px; height: 100px; visibility: hidden; pointer-events: none; }
@@ -304,6 +318,16 @@
   html.vw-night .vw-art-text { background: var(--vw-ground); color: var(--vw-ink); border-color: #5A5242; }
   html.vw-night .vw-art-missing { background: rgba(34, 31, 25, 0.94); border-color: #5A5242; color: var(--vw-head-ink); }
   html.vw-night .vw-art-missing b { color: var(--vw-ink); }
+  html.vw-night .vw-chart { background: #242019; border-color: #5A5242; }
+  html.vw-night .vw-chart-bg { fill: #242019; }
+  html.vw-night .vw-chart text { fill: var(--vw-ink); }
+  html.vw-night .vw-chart .vw-chart-title { fill: var(--vw-ink); }
+  html.vw-night .vw-chart .vw-chart-axis,
+  html.vw-night .vw-chart .vw-chart-axis-title { fill: var(--vw-head-ink); }
+  html.vw-night .vw-chart-grid { stroke: #3D382E; }
+  html.vw-night .vw-chart-zero { stroke: #8A8171; }
+  html.vw-night .vw-chart-slice { stroke: #242019; }
+  html.vw-night .vw-chart-leader { stroke: #8A8171; }
 </style>
 <script src="lib/xlsx.full.min.js"></script>
 </head>
@@ -335,6 +359,7 @@
 <script src="xlsx-rules.js"></script>
 <script src="xlsx-zoom.js"></script>
 <script src="xlsx-cells.js"></script>
+<script src="xlsx-chart.js"></script>
 <script src="metafile.js"></script>
 <script src="office-crypt.js"></script>
 <script src="xlsx.js"></script>
