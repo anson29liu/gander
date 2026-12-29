@@ -63,17 +63,18 @@ enum class FileKind(val page: String) {
          * by its type when its name is not a prose format's. The file list badges it as slides.
          */
         fun isLegacyDeck(ext: String, mime: String?): Boolean =
-            ext == "ppt" || (ext != "doc" && mime?.lowercase() == MIME_PPT)
+            ext.lowercase().let { it == "ppt" || (it != "doc" && mime?.lowercase() == MIME_PPT) }
 
         /**
          * Where a file goes: by its extension, and failing that — no extension, or the
          * generic .bin a mail app gives a file whose name it lost — by the type its
          * provider gave. A name that says some other format is refused whatever type
-         * arrives with it, so no other format has an entry point here. The type is
-         * lowercased first, because MIME types are case-insensitive and the spellings
-         * that reach Gander differ.
+         * arrives with it, so no other format has an entry point here. Extension and
+         * type are both lowercased here, because both are case-insensitive and the
+         * spellings that reach Gander differ; callers need not pre-lowercase.
          */
-        fun detect(ext: String, mime: String?): FileKind = route(ext, mime?.lowercase())
+        fun detect(ext: String, mime: String?): FileKind =
+            route(ext.lowercase(), mime?.lowercase())
 
         private fun route(ext: String, mime: String?): FileKind = when (ext) {
             "docx" -> DOCX

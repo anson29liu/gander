@@ -2,6 +2,9 @@ package com.arjun.gander
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.truth.Truth.assertThat
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.InputStream
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -161,6 +164,155 @@ class UpdateCheckTest {
         for (bad in listOf("", "xyz", "a".repeat(63), "g".repeat(64))) {
             assertThrows(UpdateCheck.UpdateException::class.java) {
                 UpdateCheck.parseSha256(bad)
+            }
+        }
+    }
+
+    @Test
+    fun aLoneApkUnderAnyOtherNameIsRefused() {
+        val json = releaseJson(
+            assets = """
+                [
+                  {"name": "app-release.apk",
+                   "browser_download_url": "https://github.com/x/app-release.apk"},
+                  {"name": "app-release.apk.sha256",
+                   "browser_download_url": "https://github.com/x/app-release.apk.sha256"}
+                ]
+            """
+        )
+        assertThrows(UpdateCheck.UpdateException::class.java) {
+            UpdateCheck.parseRelease(json)
+        }
+    }
+
+    @Test
+    fun anUppercaseHttpsSchemeIsAcceptedAndAnotherHostIsNot() {
+        val upper = releaseJson(
+            assets = """
+                [
+                  {"name": "GanderOffice-2.16-office.2.apk",
+                   "browser_download_url": "HTTPS://GITHUB.COM/x/GanderOffice-2.16-office.2.apk"},
+                  {"name": "GanderOffice-2.16-office.2.apk.sha256",
+                   "browser_download_url": "Https://Objects.GitHubUserContent.com/x/GanderOffice-2.16-office.2.apk.sha256"}
+                ]
+            """
+        )
+        assertThat(UpdateCheck.parseRelease(upper).apkName)
+            .isEqualTo("GanderOffice-2.16-office.2.apk")
+        val elsewhere = releaseJson(
+            assets = """
+                [
+                  {"name": "GanderOffice-2.16-office.2.apk",
+                   "browser_download_url": "https://example.com/GanderOffice-2.16-office.2.apk"},
+                  {"name": "GanderOffice-2.16-office.2.apk.sha256",
+                   "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.2.apk.sha256"}
+                ]
+            """
+        )
+        assertThrows(UpdateCheck.UpdateException::class.java) {
+            UpdateCheck.parseRelease(elsewhere)
+        }
+    }
+
+    @Test
+    fun onlyHttpsOnAGithubHostMayBeFetched() {
+        for (ok in listOf(
+            "https://api.github.com/repos/anson29liu/gander/releases/latest",
+            "https://github.com/anson29liu/gander/releases/download/x/GanderOffice-1.apk",
+            "https://objects.githubusercontent.com/github-production-release-asset/x",
+            "HTTPS://GitHub.com/x",
+        )) {
+            UpdateCheck.checkUpdateUrl(ok)
+        }
+        for (bad in listOf(
+            "http://github.com/x",
+            "https://example.com/x",
+            "https://github.com.example.com/x",
+            "https://github.com@evil.example/x",
+            "https://github.com:8443/x",
+            "https://api.github.com.evil.example/x",
+            "not a url",
+            "",
+        )) {
+            assertThrows(UpdateCheck.UpdateException::class.java) {
+                UpdateCheck.checkUpdateUrl(bad)
+            }
+        }
+    }
+
+    /** Counts what was actually pulled from it, so "stopped early" is checkable. */
+    private class CountingStream(private val bytes: ByteArray) : InputStream() {
+        var read = 0
+            private set
+        private val inner = ByteArrayInputStream(bytes)
+        override fun read(): Int = inner.read().also { if (it >= 0) read++ }
+        override fun read(b: ByteArray, off: Int, len: Int): Int =
+            inner.read(b, off, len).also { if (it > 0) read += it }
+    }
+
+    @Test
+    fun anOversizedAnswerIsRefusedWithoutBeingReadWhole() {
+        val stream = CountingStream(ByteArray(1_000_000) { 'a'.code.toByte() })
+        assertThrows(UpdateCheck.UpdateException::class.java) {
+            UpdateCheck.readTextLimited(stream, maxBytes = 4_096)
+        }
+        // Stopped at the first chunk past the cap, not after the whole megabyte.
+        assertThat(stream.read).isAtMost(4_096 + 8 * 1024)
+    }
+
+    @Test
+    fun anAnswerAtOrUnderTheCapIsRead() {
+        assertThat(
+            UpdateCheck.readTextLimited(
+                ByteArrayInputStream("hello".toByteArray()), maxBytes = 5
+            )
+        ).isEqualTo("hello")
+        assertThrows(UpdateCheck.UpdateException::class.java) {
+            UpdateCheck.readTextLimited(
+                ByteArrayInputStream("hello!".toByteArray()), maxBytes = 5
+            )
+        }
+    }
+
+    @Test
+    fun aDownloadNameCannotLeaveTheUpdatesDirectory() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "gander-office-updates-test")
+        val dest = UpdateCheck.safeApkFile(dir, "GanderOffice-2.16-office.2.apk")
+        assertThat(dest.canonicalFile.parentFile).isEqualTo(dir.canonicalFile)
+        for (bad in listOf(
+            "",
+            "..",
+            "../GanderOffice-2.16-office.2.apk",
+            "..\\GanderOffice-2.16-office.2.apk",
+            "GanderOffice-../evil.apk",
+            "GanderOffice-2.16-office.2.apk/evil",
+            "/tmp/GanderOffice-2.16-office.2.apk",
+            "GanderOffice-2.16-office.2.apk ",
+            " GanderOffice-2.16-office.2.apk",
+            "GanderOffice-<x>.apk",
+            "GanderOffice-2.16-office.2.APK",
+            "ganderoffice-2.16-office.2.apk",
+            "other.apk",
+        )) {
+            assertThrows(UpdateCheck.UpdateException::class.java) {
+                UpdateCheck.safeApkFile(dir, bad)
+            }
+        }
+    }
+
+    @Test
+    fun theArchiveMustBeThisAppAndNewer() {
+        val own = "io.github.anson29liu.ganderoffice"
+        // Same package, newer versionCode: the one shape that may install.
+        UpdateCheck.checkArchiveIdentity(own, 55, own, 54)
+        for ((pkg, code) in listOf(
+            "com.example.other" to 99L,
+            null to 99L,
+            own to 54L,
+            own to 53L,
+        )) {
+            assertThrows(UpdateCheck.UpdateException::class.java) {
+                UpdateCheck.checkArchiveIdentity(pkg, code, own, 54)
             }
         }
     }

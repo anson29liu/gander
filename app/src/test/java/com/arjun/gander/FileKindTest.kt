@@ -143,14 +143,20 @@ class FileKindTest {
     }
 
     /**
-     * detect() expects an already lowercased extension, and every caller
-     * lowercases before it. Pinned as a precondition rather than fixed here,
-     * because the fix belongs in one place and this test would hide it.
+     * detect() lowercases the extension itself, so no caller has to remember
+     * to: an uppercase .DOCX from a mail app routes like a lowercase one,
+     * and an uppercase relative is still refused.
      */
     @Test
-    fun detectExpectsTheExtensionAlreadyLowercased() {
-        assertThat(FileKind.detect("DOCX", null)).isEqualTo(UNSUPPORTED)
-        assertThat(FileKind.detect("docx", null)).isEqualTo(DOCX)
+    fun detectLowercasesTheExtensionItself() {
+        assertThat(FileKind.detect("DOCX", null)).isEqualTo(DOCX)
+        assertThat(FileKind.detect("Doc", null)).isEqualTo(PROSE)
+        assertThat(FileKind.detect("XLSX", null)).isEqualTo(XLSX)
+        assertThat(FileKind.detect("PPTX", null)).isEqualTo(PPTX)
+        assertThat(FileKind.detect("BIN", MIME_DOCX)).isEqualTo(DOCX)
+        assertThat(FileKind.detect("PDF", MIME_DOCX)).isEqualTo(UNSUPPORTED)
+        assertThat(FileKind.isLegacyDeck("PPT", null)).isTrue()
+        assertThat(FileKind.isLegacyDeck("DOC", "application/vnd.ms-powerpoint")).isFalse()
     }
 
     @Test

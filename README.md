@@ -51,7 +51,10 @@
 - **移除 Google Play 入口**：Rate / Switch to Google Play 不適用於本 Fork，已移除；
   分享文案指向本 repo。
 - **簽名**：以 Fork 自己的金鑰簽署（見下方），不沿用上游金鑰或其預設密碼；
-  debug 版不加 applicationId 後綴，APK 報告的 applicationId 與發布版一致。
+  debug 版刻意不加 `.debug` applicationId 後綴，APK 報告的 applicationId 與
+  發布版一致。這樣真機上才能驗證「覆蓋更新」流程（同 ID、versionCode 較高、
+  系統安裝程式接手）與發布版完全相同；代價是 debug 版與發布版不能並存，
+  裝 debug 版會蓋掉發布版（資料保留與否依簽名是否相同而定）。
 
 ## 手動檢查更新
 
@@ -60,8 +63,17 @@
   `https://api.github.com/repos/anson29liu/gander/releases/latest`。
 - 先顯示新版本與更新說明，使用者確認才下載。
 - 下載 APK 到 App cache 後，計算 SHA-256 並與 Release 附的 `.sha256` 校驗值比對；
-  不符即刪除下載檔並明確報錯，不安裝。相符才以 `ACTION_VIEW` + FileProvider
-  交系統安裝程式；若 Android 未允許本 App 安裝更新，會說明並引導到系統設定。
+  不符即刪除下載檔並明確報錯，不安裝。SHA-256 相符後、交系統安裝前，再以
+  `PackageManager.getPackageArchiveInfo` 讀回下載檔，確認 packageName 等於
+  本 App 的 applicationId 且 versionCode 大於目前版本，不符一樣刪檔報錯。
+  都通過才以 `ACTION_VIEW` + FileProvider 交系統安裝程式；若 Android 未允許
+  本 App 安裝更新，會說明並引導到系統設定。
+- 下載位址只接受 HTTPS 且網域在 GitHub 白名單（`api.github.com`、`github.com`、
+  `objects.githubusercontent.com`），資產 URL 與每一跳 redirect 都檢查；
+  scheme/host 大小寫不敏感。安裝檔資產必須命名為 `GanderOffice-*.apk`
+  （只有一個 APK 時也不例外），檔名含路徑分隔符、`..`、反斜線或非法字元
+  一律拒絕，下載目的地以 canonical 路徑驗證落在 cache 的 `updates` 目錄內。
+  JSON/校驗檔以串流讀取並即時檢查大小上限，超限立即中止。
 - 網路/HTTP/解析/校驗/安裝權限等失敗都顯示明確錯誤，不靜默。
 - 文件開啟、渲染、搜尋全程離線；更新模組是唯一連網的程式碼，且不接觸文件內容。
 
@@ -93,6 +105,10 @@
 - 舊版 PPT（`.ppt`）為文字 + 圖片大綱，非投影片排版（上游行為）。
 - 手動更新需要 GitHub Release 遵守上方資產命名慣例；沒有 Release 時
   檢查更新會明確報錯，不會假裝已是最新。
+- 名為 `.doc` 的 RTF 檔案依 RTF 規範以其宣告的 code page 解讀：檔案裡若直接
+  塞 UTF-8 位元組（例如未跳脫的 `café`），會顯示為 `cafÃ©`，頁內搜尋
+  `café` 也找不到——這是 RTF 格式本身的編碼規則，正確跳脫（`\'e9`、
+  `\u233`）的檔案顯示與搜尋都正常。
 
 ## 建置
 

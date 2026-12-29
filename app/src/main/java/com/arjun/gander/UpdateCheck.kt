@@ -1,7 +1,9 @@
 package com.arjun.gander
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -17,8 +19,11 @@ import org.json.JSONObject
  * returns for the latest release of this fork.
  *
  * A release is only installed after its APK's SHA-256 matches the `.sha256` asset
- * published beside it. A mismatch deletes the download and is an error, never a
- * silent fallback to installing anyway.
+ * published beside it, and after the downloaded archive is checked to be this app
+ * at a newer versionCode (see [checkArchiveIdentity]). A mismatch deletes the
+ * download and is an error, never a silent fallback to installing anyway.
+ * Every address fetched, asset URLs and each redirect hop alike, must be HTTPS
+ * on a GitHub host (see [checkUpdateUrl]); nothing else is ever contacted.
  */
 object UpdateCheck {
 
@@ -32,6 +37,16 @@ object UpdateCheck {
     private const val MAX_SHA_BYTES = 4_096
     private const val MAX_APK_BYTES = 200_000_000L
     private const val MAX_REDIRECTS = 5
+
+    /** The only hosts an update may ever be fetched from, redirects included. */
+    private val ALLOWED_HOSTS = setOf(
+        "api.github.com",
+        "github.com",
+        "objects.githubusercontent.com",
+    )
+
+    /** The one asset name a release may install from: GanderOffice-<version>.apk. */
+    private val APK_NAME = Regex("""GanderOffice-[A-Za-z0-9][A-Za-z0-9._-]*\.apk""")
 
     /** A failure the reader is told about, in words, rather than a stack trace. */
     class UpdateException(message: String) : Exception(message)
@@ -102,10 +117,10 @@ object UpdateCheck {
         compareVersions(remoteVersion, currentVersion) > 0
 
     /**
-     * Reads the Releases API answer. Exactly one APK asset and its `.sha256`
-     * companion must be there; several APKs are only accepted when exactly one is
-     * named for this fork (GanderOffice-*.apk), so a stray asset cannot be picked
-     * by accident.
+     * Reads the Releases API answer. Exactly one asset named for this fork
+     * (GanderOffice-*.apk) and its `.sha256` companion must be there; a lone APK
+     * under any other name is refused just the same, so a stray asset cannot be
+     * picked by accident. Both download addresses must pass [checkUpdateUrl].
      */
     fun parseRelease(json: String): Release {
         val root = try {
@@ -125,20 +140,18 @@ object UpdateCheck {
             val url = o.optString("browser_download_url").trim()
             if (name.isEmpty() || url.isEmpty()) null else Asset(name, url)
         }
-        val apks = all.filter { it.name.lowercase().endsWith(".apk") }
+        val apks = all.filter { APK_NAME.matches(it.name) && ".." !in it.name }
         val apk = when {
             apks.size == 1 -> apks.single()
-            else -> apks.filter { it.name.startsWith("GanderOffice") }.singleOrNull()
-                ?: throw UpdateException("這個版本附了多個安裝檔，無法確定要用哪一個。")
+            apks.isEmpty() ->
+                throw UpdateException("這個版本沒有附上 GanderOffice-*.apk 安裝檔，已停止更新。")
+            else ->
+                throw UpdateException("這個版本附了多個安裝檔，無法確定要用哪一個。")
         }
         val sha = all.firstOrNull { it.name == apk.name + ".sha256" }
             ?: all.filter { it.name.lowercase().endsWith(".sha256") }.singleOrNull()
             ?: throw UpdateException("這個版本沒有附上 SHA-256 校驗檔，已停止更新。")
-        listOf(apk, sha).forEach {
-            if (!it.url.startsWith("https://")) {
-                throw UpdateException("更新下載位址不是 HTTPS，已停止更新。")
-            }
-        }
+        listOf(apk, sha).forEach { checkUpdateUrl(it.url) }
         return Release(
             tag = tag,
             version = version,
@@ -164,6 +177,95 @@ object UpdateCheck {
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
 
+    /**
+     * An address the update flow may fetch: HTTPS, on a GitHub host, with no
+     * userinfo and no port but the default. Scheme and host are compared
+     * case-insensitively, as URL parsing already lowercases both. Applied to
+     * the asset URLs a release names and again to every redirect hop, so a
+     * release or a redirect cannot send the download anywhere else.
+     */
+    internal fun checkUpdateUrl(url: String) {
+        val parsed = try {
+            URL(url)
+        } catch (e: Exception) {
+            throw UpdateException("更新下載位址無法辨識，已停止更新。")
+        }
+        if (!parsed.protocol.equals("https", ignoreCase = true)) {
+            throw UpdateException("更新下載位址不是 HTTPS，已停止更新。")
+        }
+        if (parsed.host.lowercase() !in ALLOWED_HOSTS) {
+            throw UpdateException("更新下載位址不在 GitHub 網域，已停止更新。")
+        }
+        if (parsed.userInfo != null || (parsed.port != -1 && parsed.port != 443)) {
+            throw UpdateException("更新下載位址異常，已停止更新。")
+        }
+    }
+
+    /**
+     * Where a downloaded APK may land: directly inside [dir], under the strict
+     * GanderOffice-*.apk name and nothing else. A name carrying a path
+     * separator, a backslash, "..", whitespace or any other character is
+     * refused outright rather than cleaned into a different name, and the
+     * canonical destination must still sit in the canonical [dir].
+     */
+    internal fun safeApkFile(dir: File, apkName: String): File {
+        if (apkName.isEmpty() || ".." in apkName || !APK_NAME.matches(apkName)) {
+            throw UpdateException("更新安裝檔檔名異常，已停止更新。")
+        }
+        val dest = File(dir, apkName)
+        if (dest.canonicalFile.parentFile != dir.canonicalFile) {
+            throw UpdateException("更新安裝檔路徑異常，已停止更新。")
+        }
+        return dest
+    }
+
+    /**
+     * The downloaded archive must be this app, newer than the copy running:
+     * the same package name, and a versionCode above the current one. The
+     * caller reads both sides with PackageManager (getPackageArchiveInfo for
+     * the download) after the SHA-256 passes and before the system installer
+     * sees the file; a refusal here deletes the download.
+     */
+    internal fun checkArchiveIdentity(
+        archivePackage: String?,
+        archiveVersionCode: Long,
+        ownPackage: String,
+        ownVersionCode: Long,
+    ) {
+        if (archivePackage != ownPackage) {
+            throw UpdateException(
+                "下載的安裝檔不是 Gander Office（$archivePackage），已刪除並停止安裝。"
+            )
+        }
+        if (archiveVersionCode <= ownVersionCode) {
+            throw UpdateException(
+                "下載的安裝檔版本（$archiveVersionCode）不比目前版本（$ownVersionCode）新，" +
+                    "已刪除並停止安裝。"
+            )
+        }
+    }
+
+    /**
+     * Reads a small text answer with a hard size cap, checking the running
+     * total as each chunk arrives and stopping the moment it passes
+     * [maxBytes], so an oversized answer is never held whole in memory.
+     */
+    internal fun readTextLimited(input: InputStream, maxBytes: Int): String {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            total += n
+            if (total > maxBytes) {
+                throw UpdateException("更新資料異常地大，已停止更新。")
+            }
+            out.write(buffer, 0, n)
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
     /** Fetches the latest release. One attempt; a failure is the caller's to show. */
     fun fetchLatest(currentVersion: String): Release {
         val json = fetchText(LATEST_RELEASE_URL, MAX_JSON_BYTES, githubApi = true, currentVersion)
@@ -180,7 +282,7 @@ object UpdateCheck {
             fetchText(release.sha256Url, MAX_SHA_BYTES, githubApi = false, currentVersion)
         )
         dir.mkdirs()
-        val dest = File(dir, release.apkName.substringAfterLast('/'))
+        val dest = safeApkFile(dir, release.apkName)
         try {
             val actual = download(release.apkUrl, dest, currentVersion)
             if (actual != expected) {
@@ -199,9 +301,8 @@ object UpdateCheck {
     private fun open(url: String, currentVersion: String, githubApi: Boolean): HttpURLConnection {
         var current = url
         repeat(MAX_REDIRECTS + 1) {
-            if (!current.startsWith("https://")) {
-                throw UpdateException("更新下載被轉向非 HTTPS 位址，已停止更新。")
-            }
+            // Every hop, the first address included: HTTPS on a GitHub host only.
+            checkUpdateUrl(current)
             val conn = URL(current).openConnection() as HttpURLConnection
             conn.connectTimeout = CONNECT_TIMEOUT_MS
             conn.readTimeout = READ_TIMEOUT_MS
@@ -244,11 +345,7 @@ object UpdateCheck {
         }
         try {
             conn.inputStream.use { input ->
-                val bytes = input.readBytes()
-                if (bytes.size > maxBytes) {
-                    throw UpdateException("更新資料異常地大，已停止更新。")
-                }
-                return bytes.toString(Charsets.UTF_8)
+                return readTextLimited(input, maxBytes)
             }
         } catch (e: IOException) {
             throw UpdateException("讀取更新資料失敗：${e.message ?: e.javaClass.simpleName}")

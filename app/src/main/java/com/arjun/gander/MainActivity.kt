@@ -3,8 +3,10 @@ package com.arjun.gander
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -430,7 +432,9 @@ class MainActivity : AppCompatActivity() {
         val dir = File(cacheDir, "updates")
         Thread {
             val outcome = runCatching {
-                UpdateCheck.downloadVerified(release, dir, current)
+                val apk = UpdateCheck.downloadVerified(release, dir, current)
+                verifyDownloadedApk(apk)
+                apk
             }
             main.post {
                 row.isEnabled = true
@@ -445,6 +449,38 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }.start()
+    }
+
+    /**
+     * After the SHA-256 passes and before the system installer sees the file:
+     * the archive must be this app at a newer versionCode, read back with
+     * getPackageArchiveInfo rather than trusted from the release data. A
+     * refusal deletes the download and is shown as the update's failure.
+     */
+    private fun verifyDownloadedApk(apk: File) {
+        fun versionCodeOf(info: PackageInfo): Long =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+        try {
+            val archive = packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
+                ?: throw UpdateCheck.UpdateException(
+                    "下載的安裝檔無法辨識，已刪除並停止安裝。"
+                )
+            val own = packageManager.getPackageInfo(packageName, 0)
+            UpdateCheck.checkArchiveIdentity(
+                archivePackage = archive.packageName,
+                archiveVersionCode = versionCodeOf(archive),
+                ownPackage = packageName,
+                ownVersionCode = versionCodeOf(own),
+            )
+        } catch (e: Exception) {
+            apk.delete()
+            throw e
+        }
     }
 
     /**
