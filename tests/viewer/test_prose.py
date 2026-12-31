@@ -137,14 +137,16 @@ def test_a_list_item_carries_its_bullet_as_text(viewer, page, fixture):
     assert labels[:2] == ["\u2022", "\u2022"]
 
 
-def test_the_bytes_choose_the_reader_and_the_name_does_not(viewer, page, server):
-    """A .doc that is Rich Text inside, which for twenty years was the easy way to
-    make a file Word would open, reads as Rich Text."""
+def test_rich_text_wearing_a_doc_name_is_refused(viewer, page, server):
+    """This fork is Office-only: a .doc that is Rich Text inside is refused
+    with the reason, not read by sniffing as upstream read it."""
     from server import FIXTURES as FILES
     server.show(FILES / "memo.rtf")
     page.goto(server.url("prose.html", name="notes.doc", ext="doc"))
-    wait_for_document(page)
-    assert "HEADER-MARK" in paper_text(page)
+    page.wait_for_selector(".vw-error", timeout=15000)
+    said = status_text(page)
+    assert "只支援 Word 97-2003 的 .doc" in said
+    assert "RTF" in said
 
 
 def test_a_file_none_of_the_readers_recognises_gets_the_card(viewer, page):
