@@ -560,21 +560,19 @@ function vwChartTicks(min, max, want) {
 var VW_SVG = "http://www.w3.org/2000/svg";
 
 /*
- * The elements one chart's drawing has made so far, or null outside a
- * drawing. vwChartSvgEstimate counts before drawing; this counts during it,
- * as the hard bound: the element past VW_CHART_MAX_SVG is never created, the
- * drawing is abandoned and the chart becomes the oversized box instead.
+ * One chart drawing's element counter, made fresh in vwChartElement and
+ * threaded through the drawing helpers, so a drawing's count is its own
+ * even if drawings ever nest or interleave. vwChartSvgEstimate counts
+ * before drawing; this counts during it, as the hard bound: the element
+ * past VW_CHART_MAX_SVG is never created, the drawing is abandoned and
+ * the chart becomes the oversized box instead.
  */
-var vwChartSvgCount = null;
-
-function vwSvg(tag, attrs, text) {
-  if (vwChartSvgCount !== null) {
-    vwChartSvgCount++;
-    if (vwChartSvgCount > VW_CHART_MAX_SVG) {
-      var over = new Error("chart svg element bound");
-      over.vwChartOversized = true;
-      throw over;
-    }
+function vwSvg(count, tag, attrs, text) {
+  count.made++;
+  if (count.made > VW_CHART_MAX_SVG) {
+    var over = new Error("chart svg element bound");
+    over.vwChartOversized = true;
+    throw over;
   }
   var el = document.createElementNS(VW_SVG, tag);
   Object.keys(attrs || {}).forEach(function (name) {
@@ -598,32 +596,29 @@ function vwChartCut(text, room, px) {
  * is a matter of the page's class and no inline style is written here.
  */
 function vwChartElement(model, width, height) {
-  vwChartSvgCount = 0;
   try {
-    return vwChartDraw(model, width, height);
+    return vwChartDraw(model, width, height, { made: 0 });
   } catch (e) {
     if (e && e.vwChartOversized) {
       model.oversized = true;
       return null;
     }
     throw e;
-  } finally {
-    vwChartSvgCount = null;
   }
 }
 
-function vwChartDraw(model, width, height) {
-  var svg = vwSvg("svg", {
+function vwChartDraw(model, width, height, count) {
+  var svg = vwSvg(count, "svg", {
     "class": "vw-chart", viewBox: "0 0 " + width + " " + height,
     preserveAspectRatio: "none", role: "img"
   });
-  svg.appendChild(vwSvg("rect", {
+  svg.appendChild(vwSvg(count, "rect", {
     "class": "vw-chart-bg", x: 0, y: 0, width: width, height: height
   }));
   var plot = model.plots[0];
   var top = 6, bottom = height - 6, left = 8, right = width - 8;
   if (model.titleText) {
-    svg.appendChild(vwSvg("text", {
+    svg.appendChild(vwSvg(count, "text", {
       "class": "vw-chart-title", x: width / 2, y: top + 13, "text-anchor": "middle"
     }, vwChartCut(model.titleText, width - 16, 8)));
     top += 24;
@@ -634,21 +629,21 @@ function vwChartDraw(model, width, height) {
     if (atRight) {
       var legendW = Math.min(150, Math.max(64, width * 0.32));
       vwChartLegend(svg, legendNames, model.legend === "l" ? left : right - legendW,
-        top, legendW, bottom - top);
+        top, legendW, bottom - top, false, count);
       if (model.legend === "l") left += legendW; else right -= legendW;
     } else {
       var legendH = vwChartLegend(svg, legendNames, left,
-        model.legend === "t" ? top : bottom - 20, right - left, 20, true);
+        model.legend === "t" ? top : bottom - 20, right - left, 20, true, count);
       if (model.legend === "t") top += legendH; else bottom -= legendH;
     }
   }
   var box = { x: left, y: top, w: Math.max(10, right - left), h: Math.max(10, bottom - top) };
   if (plot.kind === "pie" || plot.kind === "doughnut") {
-    vwChartPie(svg, model, plot, box);
+    vwChartPie(svg, model, plot, box, count);
   } else if (plot.kind === "scatter") {
-    vwChartScatter(svg, model, plot, box);
+    vwChartScatter(svg, model, plot, box, count);
   } else {
-    vwChartCartesian(svg, model, box);
+    vwChartCartesian(svg, model, box, count);
   }
   return svg;
 }
@@ -690,7 +685,7 @@ function vwChartPointColour(plot, ser, seriesAt, pointAt) {
 }
 
 /* The legend, down the side or along the foot; answers the height it took */
-function vwChartLegend(svg, names, x, y, w, h, along) {
+function vwChartLegend(svg, names, x, y, w, h, along, count) {
   var rowH = 16, cx = x, cy = y, used = rowH;
   names.forEach(function (entry) {
     var textW = Math.min(w - 18, entry.name.length * 11 + 8);
@@ -700,10 +695,10 @@ function vwChartLegend(svg, names, x, y, w, h, along) {
       used += rowH;
     }
     if (!along && cy + rowH > y + h) return;
-    svg.appendChild(vwSvg("rect", {
+    svg.appendChild(vwSvg(count, "rect", {
       x: cx + 2, y: cy + 3, width: 10, height: 10, fill: "#" + entry.colour
     }));
-    svg.appendChild(vwSvg("text", {
+    svg.appendChild(vwSvg(count, "text", {
       "class": "vw-chart-legend", x: cx + 16, y: cy + 12
     }, vwChartCut(entry.name, (along ? textW : w - 18), 6.5)));
     if (along) cx += 22 + textW; else cy += rowH;
@@ -712,7 +707,7 @@ function vwChartLegend(svg, names, x, y, w, h, along) {
 }
 
 /* Bar, column and line plots on shared category and value axes */
-function vwChartCartesian(svg, model, box) {
+function vwChartCartesian(svg, model, box, count) {
   var horizontal = model.plots.some(function (p) { return p.kind === "bar" && p.horizontal; });
   var cats = [];
   model.plots.forEach(function (plot) {
@@ -790,12 +785,12 @@ function vwChartCartesian(svg, model, box) {
   // Gridlines and value labels
   axis.ticks.forEach(function (tick) {
     var at = valueAt(tick);
-    svg.appendChild(vwSvg("line", horizontal ? {
+    svg.appendChild(vwSvg(count, "line", horizontal ? {
       "class": "vw-chart-grid", x1: at, y1: plotBox.y, x2: at, y2: plotBox.y + plotBox.h
     } : {
       "class": "vw-chart-grid", x1: plotBox.x, y1: at, x2: plotBox.x + plotBox.w, y2: at
     }));
-    svg.appendChild(vwSvg("text", horizontal ? {
+    svg.appendChild(vwSvg(count, "text", horizontal ? {
       "class": "vw-chart-axis", x: at, y: plotBox.y + plotBox.h + 14, "text-anchor": "middle"
     } : {
       "class": "vw-chart-axis", x: plotBox.x - 4, y: at + 3.5, "text-anchor": "end"
@@ -804,7 +799,7 @@ function vwChartCartesian(svg, model, box) {
   // The zero line, where the values cross it
   if (lo < 0 && hi > 0) {
     var zero = valueAt(0);
-    svg.appendChild(vwSvg("line", horizontal ? {
+    svg.appendChild(vwSvg(count, "line", horizontal ? {
       "class": "vw-chart-zero", x1: zero, y1: plotBox.y, x2: zero, y2: plotBox.y + plotBox.h
     } : {
       "class": "vw-chart-zero", x1: plotBox.x, y1: zero, x2: plotBox.x + plotBox.w, y2: zero
@@ -822,31 +817,31 @@ function vwChartCartesian(svg, model, box) {
   cats.forEach(function (cat, i) {
     var label = cat === null || cat === undefined || cat === "" ? String(i + 1) : String(cat);
     if (horizontal) {
-      svg.appendChild(vwSvg("text", {
+      svg.appendChild(vwSvg(count, "text", {
         "class": "vw-chart-axis", x: plotBox.x - 4, y: catAt(i) + 3.5, "text-anchor": "end"
       }, vwChartCut(label, catRoom - 8, 6.5)));
     } else if (turn) {
-      svg.appendChild(vwSvg("text", {
+      svg.appendChild(vwSvg(count, "text", {
         "class": "vw-chart-axis", x: catAt(i), y: plotBox.y + plotBox.h + 12,
         "text-anchor": "end",
         transform: "rotate(-35 " + catAt(i) + " " + (plotBox.y + plotBox.h + 12) + ")"
       }, vwChartCut(label, 90, 6.5)));
     } else {
-      svg.appendChild(vwSvg("text", {
+      svg.appendChild(vwSvg(count, "text", {
         "class": "vw-chart-axis", x: catAt(i), y: plotBox.y + plotBox.h + 14,
         "text-anchor": "middle"
       }, vwChartCut(label, Math.max(slot, 24), 6.5)));
     }
   });
   if (model.catTitleText && !horizontal) {
-    svg.appendChild(vwSvg("text", {
+    svg.appendChild(vwSvg(count, "text", {
       "class": "vw-chart-axis-title", x: plotBox.x + plotBox.w / 2,
       y: box.y + box.h - 2, "text-anchor": "middle"
     }, vwChartCut(model.catTitleText, plotBox.w, 7)));
   }
   if (model.valTitleText && !horizontal) {
     var midY = plotBox.y + plotBox.h / 2;
-    svg.appendChild(vwSvg("text", {
+    svg.appendChild(vwSvg(count, "text", {
       "class": "vw-chart-axis-title", x: box.x + 10, y: midY, "text-anchor": "middle",
       transform: "rotate(-90 " + (box.x + 10) + " " + midY + ")"
     }, vwChartCut(model.valTitleText, plotBox.h, 7)));
@@ -859,10 +854,10 @@ function vwChartCartesian(svg, model, box) {
         horizontal: horizontal, count: count, slot: slot, catAt: catAt,
         valueAt: valueAt, stacked: stacked, percent: percent,
         plotBox: plotBox, seriesAt: seriesAt
-      });
+      }, count);
     } else if (plot.kind === "line") {
       plot.series.forEach(function (ser, s) {
-        vwChartLine(svg, plot, ser, seriesAt + s, catAt, valueAt, percent);
+        vwChartLine(svg, plot, ser, seriesAt + s, catAt, valueAt, percent, count);
       });
     }
     seriesAt += plot.series.length;
@@ -870,7 +865,7 @@ function vwChartCartesian(svg, model, box) {
 }
 
 /* The bars of one bar plot, grouped or stacked */
-function vwChartBars(svg, plot, geo) {
+function vwChartBars(svg, plot, geo, count) {
   var series = plot.series, n = series.length;
   var totals = [];
   if (geo.percent) {
@@ -904,7 +899,7 @@ function vwChartBars(svg, plot, geo) {
       var a = geo.valueAt(from), b = geo.valueAt(to);
       var start = geo.catAt(c) - band / 2 + (geo.stacked ? 0 : s * barW);
       var colour = vwChartPointColour(plot, ser, geo.seriesAt + s, c);
-      svg.appendChild(vwSvg("rect", geo.horizontal ? {
+      svg.appendChild(vwSvg(count, "rect", geo.horizontal ? {
         "class": "vw-chart-bar", x: Math.min(a, b), y: start,
         width: Math.max(1, Math.abs(b - a)), height: Math.max(1, barW - 1),
         fill: "#" + colour
@@ -916,7 +911,7 @@ function vwChartBars(svg, plot, geo) {
       if (plot.labels && plot.labels.val) {
         var labelAt = geo.stacked ? (a + b) / 2 : b + (v >= 0 ? (geo.horizontal ? 3 : -3) :
           (geo.horizontal ? -3 : 11));
-        svg.appendChild(vwSvg("text", geo.horizontal ? {
+        svg.appendChild(vwSvg(count, "text", geo.horizontal ? {
           "class": "vw-chart-label",
           x: geo.stacked ? labelAt : b + (v >= 0 ? 3 : -3),
           y: start + barW / 2 + 3.5,
@@ -932,7 +927,7 @@ function vwChartBars(svg, plot, geo) {
 }
 
 /* One line series over the categories */
-function vwChartLine(svg, plot, ser, at, catAt, valueAt, percent) {
+function vwChartLine(svg, plot, ser, at, catAt, valueAt, percent, count) {
   var colour = ser.line || ser.fill || VW_CHART_PALETTE[at % VW_CHART_PALETTE.length];
   var points = [], run = [];
   ser.values.forEach(function (v, i) {
@@ -954,7 +949,7 @@ function vwChartLine(svg, plot, ser, at, catAt, valueAt, percent) {
   });
   runs.forEach(function (one) {
     if (one.length > 1) {
-      svg.appendChild(vwSvg("polyline", {
+      svg.appendChild(vwSvg(count, "polyline", {
         "class": "vw-chart-line", points: one.join(" "), fill: "none",
         stroke: "#" + colour
       }));
@@ -963,7 +958,7 @@ function vwChartLine(svg, plot, ser, at, catAt, valueAt, percent) {
   if (ser.marker && ser.marker !== "none") {
     points.forEach(function (p) {
       if (p) {
-        svg.appendChild(vwSvg("circle", {
+        svg.appendChild(vwSvg(count, "circle", {
           "class": "vw-chart-marker", cx: p[0], cy: p[1], r: 3,
           fill: "#" + (ser.markerFill || colour)
         }));
@@ -973,7 +968,7 @@ function vwChartLine(svg, plot, ser, at, catAt, valueAt, percent) {
   if (plot.labels && plot.labels.val) {
     points.forEach(function (p) {
       if (p) {
-        svg.appendChild(vwSvg("text", {
+        svg.appendChild(vwSvg(count, "text", {
           "class": "vw-chart-label", x: p[0], y: p[1] - 6, "text-anchor": "middle"
         }, vwChartNumber(p[2])));
       }
@@ -982,7 +977,7 @@ function vwChartLine(svg, plot, ser, at, catAt, valueAt, percent) {
 }
 
 /* A pie or doughnut: the first series, slice by slice */
-function vwChartPie(svg, model, plot, box) {
+function vwChartPie(svg, model, plot, box, count) {
   var ser = plot.series[0];
   if (!ser) return;
   var total = ser.values.reduce(function (sum, v) {
@@ -1024,7 +1019,7 @@ function vwChartPie(svg, model, plot, box) {
           " A " + r + " " + r + " 0 " + large + " 1 " + a1[0] + " " + a1[1] + " Z";
       }
     }
-    svg.appendChild(vwSvg("path", {
+    svg.appendChild(vwSvg(count, "path", {
       "class": "vw-chart-slice", d: path, fill: "#" + colour,
       "fill-rule": "evenodd"
     }));
@@ -1038,10 +1033,10 @@ function vwChartPie(svg, model, plot, box) {
       if (labels.percent) parts.push(Math.round(v / total * 100) + "%");
       if (parts.length) {
         var edge = point(r, mid);
-        svg.appendChild(vwSvg("line", {
+        svg.appendChild(vwSvg(count, "line", {
           "class": "vw-chart-leader", x1: edge[0], y1: edge[1], x2: at[0], y2: at[1]
         }));
-        svg.appendChild(vwSvg("text", {
+        svg.appendChild(vwSvg(count, "text", {
           "class": "vw-chart-label", x: at[0], y: at[1] + 3.5,
           "text-anchor": at[0] >= cx ? "start" : "end"
         }, parts.join(" ")));
@@ -1052,7 +1047,7 @@ function vwChartPie(svg, model, plot, box) {
 }
 
 /* A scatter plot: points at their x and y, joined where the style joins them */
-function vwChartScatter(svg, model, plot, box) {
+function vwChartScatter(svg, model, plot, box, count) {
   var xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
   plot.series.forEach(function (ser) {
     ser.values.forEach(function (v, i) {
@@ -1080,16 +1075,16 @@ function vwChartScatter(svg, model, plot, box) {
   function xAt(x) { return plotBox.x + (x - xLo) / (xHi - xLo) * plotBox.w; }
   function yAt(y) { return plotBox.y + plotBox.h - (y - yLo) / (yHi - yLo) * plotBox.h; }
   vwChartTicks(yLo, yHi, 5).ticks.forEach(function (tick) {
-    svg.appendChild(vwSvg("line", {
+    svg.appendChild(vwSvg(count, "line", {
       "class": "vw-chart-grid", x1: plotBox.x, y1: yAt(tick),
       x2: plotBox.x + plotBox.w, y2: yAt(tick)
     }));
-    svg.appendChild(vwSvg("text", {
+    svg.appendChild(vwSvg(count, "text", {
       "class": "vw-chart-axis", x: plotBox.x - 4, y: yAt(tick) + 3.5, "text-anchor": "end"
     }, vwChartNumber(tick)));
   });
   vwChartTicks(xLo, xHi, 5).ticks.forEach(function (tick) {
-    svg.appendChild(vwSvg("text", {
+    svg.appendChild(vwSvg(count, "text", {
       "class": "vw-chart-axis", x: xAt(tick), y: plotBox.y + plotBox.h + 14,
       "text-anchor": "middle"
     }, vwChartNumber(tick)));
@@ -1105,13 +1100,13 @@ function vwChartScatter(svg, model, plot, box) {
       }
     });
     if (joined && points.length > 1) {
-      svg.appendChild(vwSvg("polyline", {
+      svg.appendChild(vwSvg(count, "polyline", {
         "class": "vw-chart-line", fill: "none", stroke: "#" + colour,
         points: points.map(function (p) { return p[0] + "," + p[1]; }).join(" ")
       }));
     }
     points.forEach(function (p) {
-      svg.appendChild(vwSvg("circle", {
+      svg.appendChild(vwSvg(count, "circle", {
         "class": "vw-chart-marker", cx: p[0], cy: p[1], r: 3.5,
         fill: "#" + (ser.markerFill || colour)
       }));

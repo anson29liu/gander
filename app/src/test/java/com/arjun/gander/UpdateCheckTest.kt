@@ -257,6 +257,35 @@ class UpdateCheckTest {
     }
 
     @Test
+    fun anIncompleteAssetRefusesTheWholeRelease() {
+        // An asset missing its name or download address, or carrying either
+        // in the wrong type, is never silently ignored: ignored, it could be
+        // the second APK the uniqueness check exists to refuse. Each case
+        // sits beside an otherwise valid APK + checksum pair.
+        val good = """
+              {"name": "GanderOffice-2.16-office.2.apk",
+               "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.2.apk"},
+              {"name": "GanderOffice-2.16-office.2.apk.sha256",
+               "browser_download_url": "https://github.com/x/GanderOffice-2.16-office.2.apk.sha256"}
+        """
+        for (bad in listOf(
+            """{"name": "extra.apk"}""",
+            """{"browser_download_url": "https://github.com/x/extra.apk"}""",
+            """{"name": "", "browser_download_url": "https://github.com/x/extra.apk"}""",
+            """{"name": "extra.apk", "browser_download_url": "  "}""",
+            """{"name": 42, "browser_download_url": "https://github.com/x/extra.apk"}""",
+            """{"name": "extra.apk", "browser_download_url": true}""",
+            """{"name": null, "browser_download_url": "https://github.com/x/extra.apk"}""",
+            """"extra.apk"""",
+            """null""",
+        )) {
+            assertThrows(UpdateCheck.UpdateException::class.java) {
+                UpdateCheck.parseRelease(releaseJson(assets = "[$good, $bad]"))
+            }
+        }
+    }
+
+    @Test
     fun aChecksumFileIsReadAsSha256sumWritesIt() {
         val hash = "a".repeat(64)
         assertThat(UpdateCheck.parseSha256("$hash  GanderOffice-2.16-office.2.apk\n"))

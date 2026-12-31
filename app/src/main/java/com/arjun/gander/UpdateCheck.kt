@@ -130,8 +130,11 @@ object UpdateCheck {
      * other name: a second APK, a second or differently named `.sha256`, a
      * duplicate of either, or either one missing refuses the whole release,
      * so an ambiguous or mislabelled release can never be installed by
-     * picking the least wrong asset. Both download addresses must pass
-     * [checkUpdateUrl].
+     * picking the least wrong asset. Every asset must first be complete —
+     * an object whose `name` and `browser_download_url` are both non-empty
+     * strings — because an incomplete asset silently ignored here could be
+     * the second APK the uniqueness check exists to refuse. Both download
+     * addresses must pass [checkUpdateUrl].
      */
     fun parseRelease(json: String): Release {
         val root = try {
@@ -151,11 +154,17 @@ object UpdateCheck {
         val assets = root.optJSONArray("assets")
             ?: throw UpdateException("這個版本沒有附上安裝檔。")
         data class Asset(val name: String, val url: String)
-        val all = (0 until assets.length()).mapNotNull { i ->
-            val o = assets.optJSONObject(i) ?: return@mapNotNull null
-            val name = o.optString("name").trim()
-            val url = o.optString("browser_download_url").trim()
-            if (name.isEmpty() || url.isEmpty()) null else Asset(name, url)
+        fun incomplete(): Nothing = throw UpdateException(
+            "這個版本的更新資料有不完整的資產，已停止更新。"
+        )
+        val all = (0 until assets.length()).map { i ->
+            val o = assets.optJSONObject(i) ?: incomplete()
+            // Type-checked, not optString-coerced: a number or boolean where
+            // a name belongs is malformed data, not a name.
+            val name = (o.opt("name") as? String)?.trim().orEmpty()
+            val url = (o.opt("browser_download_url") as? String)?.trim().orEmpty()
+            if (name.isEmpty() || url.isEmpty()) incomplete()
+            Asset(name, url)
         }
         val apkName = "GanderOffice-$version.apk"
         val apks = all.filter { it.name.lowercase().endsWith(".apk") }
